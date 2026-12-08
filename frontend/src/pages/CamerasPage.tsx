@@ -1,12 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from "react";
+import type { ReactNode } from "react";
 import CameraFormModal from "../components/CameraFormModal";
 import CameraGrid from "../components/CameraGrid";
 import SegmentedToggle from "../components/SegmentedToggle";
-import TrackGalleryPanel, {
-  type TrackEventEnvelope,
-} from "../components/TrackGalleryPanel";
-import TrackerSwitchBar from "../components/TrackerSwitchBar";
-import type { TrackLifecycleEvent } from "../hooks/useTracksWs";
 import {
   GpuUtilTargetUpdater,
   normalizeGpuUtilConfig,
@@ -62,10 +58,7 @@ export default function CamerasPage() {
   const gpuUtilUserTouchedRef = useRef(false);
   const gpuUtilUpdaterRef = useRef<GpuUtilTargetUpdater | null>(null);
 
-  // 카메라별 추적 ON/OFF. 전역 tracker 선택 상태는 TrackerSwitchBar가 소유한다.
   const [enabled, setEnabled] = useState<Record<string, boolean>>({});
-  const [trackEvents, setTrackEvents] = useState<TrackEventEnvelope[]>([]);
-  const trackEventSequenceRef = useRef(0);
 
   // 목록을 다시 받아 화면에 반영하고, 받은 목록을 돌려준다(수정 충돌 때 최신 값을 찾는 데 쓴다).
   const fetchCams = useCallback(async (): Promise<Cam[] | null> => {
@@ -173,7 +166,7 @@ export default function CamerasPage() {
     };
   }, []);
 
-  // 승계 backend에서 카메라별 ON/OFF만 로드한다. tracker 선택은 전역 /api/tracker가 소유한다.
+  // 카메라마다 저장된 추적 ON/OFF를 불러온다.
   useEffect(() => {
     if (cams.length === 0) return;
     let cancelled = false;
@@ -198,24 +191,12 @@ export default function CamerasPage() {
     };
   }, [cams]);
 
-  const online = cams.filter((c) => stats[c.stream_key]?.active).length;
-  const atCap = cams.length >= maxIpcams;
-
   const handleFps = useCallback((key: string, f: number) => {
     setFps((prev) => ({ ...prev, [key]: f }));
   }, []);
 
   const handleTrackFps = useCallback((key: string, f: number) => {
     setTrackFps((prev) => ({ ...prev, [key]: f }));
-  }, []);
-
-  const handleTrackEvent = useCallback((event: TrackLifecycleEvent) => {
-    trackEventSequenceRef.current += 1;
-    const envelope = {
-      sequence: trackEventSequenceRef.current,
-      event,
-    };
-    setTrackEvents((previous) => [...previous, envelope].slice(-100));
   }, []);
 
   const toggleInference = async (streamKey: string, on: boolean) => {
@@ -290,15 +271,56 @@ export default function CamerasPage() {
     await fetchCams();
   }
 
-  // 카메라별 추론 실활성 여부 (추론 ON && 모델 ≥ 1) — 그리드 오버레이/ WS 가 이걸로 켜고 끔.
-  const inferenceActive: Record<string, boolean> = Object.fromEntries(
-    cams.map((cam) => [cam.stream_key, enabled[cam.stream_key] ?? false])
+  return (
+    <>
+      <CameraDashboard
+        cams={cams.map((cam) => ({
+          ...cam, online: !!stats[cam.stream_key]?.active, enabled: !!enabled[cam.stream_key],
+          fps: fps[cam.stream_key], trackFps: trackFps[cam.stream_key],
+        }))}
+        atCap={cams.length >= maxIpcams} error={error}
+        onEdit={(cam) => { setEditCam(cam); setFormOpen(true); }} onDelete={deleteCam}
+        onToggle={toggleInference} gpuTarget={gpuUtilTargetPct} gpuDuty={gpuUtilDutyPct}
+        onGpuChange={(target) => {
+          gpuUtilUserTouchedRef.current = true;
+          setError("");
+          setGpuUtilTargetPct(target);
+        }}
+      >
+        <CameraGrid cams={cams} onFps={handleFps} onTrackFps={handleTrackFps}
+          inferenceActive={enabled} epochs={playerEpoch} />
+      </CameraDashboard>
+      <CameraFormModal open={formOpen} editCam={editCam} onClose={() => setFormOpen(false)} onSave={handleSave} />
+    </>
   );
+}
 
+export interface CameraRow extends Cam {
+  online: boolean;
+  enabled: boolean;
+  fps?: number;
+  trackFps?: number;
+}
+
+interface DashboardProps {
+  cams: CameraRow[];
+  atCap: boolean;
+  error?: string;
+  onEdit: (cam: Cam | null) => void;
+  onDelete: (cam: Cam) => void;
+  onToggle: (streamKey: string, on: boolean) => void;
+  gpuTarget: number;
+  gpuDuty: number;
+  onGpuChange: (target: number) => void;
+  children: ReactNode;
+}
+
+export function CameraDashboard({
+  cams, atCap, error, onEdit, onDelete, onToggle, gpuTarget, gpuDuty, onGpuChange, children,
+}: DashboardProps) {
+  const online = cams.filter((cam) => cam.online).length;
   return (
     <main className="app">
-      <TrackerSwitchBar />
-
       <header className="page-head">
         <div>
           <h1>RTSP Loitering</h1>
@@ -308,10 +330,7 @@ export default function CamerasPage() {
           <button
             className="primary"
             disabled={atCap}
-            onClick={() => {
-              setEditCam(null);
-              setFormOpen(true);
-            }}
+            onClick={() => onEdit(null)}
           >
             + 카메라 등록
           </button>
@@ -334,23 +353,20 @@ export default function CamerasPage() {
         </div>
       </section>
 
-      <table>
-        <thead>
-          <tr>
-            <th style={{ width: 180 }}>카메라</th>
-            <th>RTSP URL</th>
-            <th style={{ width: 110 }}>상태</th>
-            <th style={{ width: 95 }}>FPS(track)</th>
-            <th style={{ width: 120 }}>추적</th>
-            <th style={{ width: 140, textAlign: "right" }}>관리</th>
-          </tr>
-        </thead>
-        <tbody>
-          {cams.map((cam) => {
-            const st = stats[cam.stream_key];
-            const active = st?.active ?? false;
-            const camEnabled = enabled[cam.stream_key] ?? false;
-            return (
+      <div className="camera-table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th style={{ width: 180 }}>카메라</th>
+              <th>RTSP URL</th>
+              <th style={{ width: 110 }}>상태</th>
+              <th style={{ width: 95 }}>FPS(track)</th>
+              <th style={{ width: 120 }}>추적</th>
+              <th style={{ width: 140, textAlign: "right" }}>관리</th>
+            </tr>
+          </thead>
+          <tbody>
+            {cams.map((cam) => (
               <tr key={cam.id}>
                 <td>
                   <div className="cam-id">CAM-{String(cam.id).padStart(2, "0")}</div>
@@ -358,40 +374,35 @@ export default function CamerasPage() {
                 </td>
                 <td className="url-cell">{cam.rtsp_url}</td>
                 <td>
-                  <span className={active ? "status status-on" : "status status-off"}>
-                    {active ? "● 온라인" : "● 오프라인"}
+                  <span className={cam.online ? "status status-on" : "status status-off"}>
+                    {cam.online ? "● 온라인" : "● 오프라인"}
                   </span>
                 </td>
-                <td>{active && fps[cam.stream_key] != null
-                  ? `${fps[cam.stream_key].toFixed(1)}${
-                      inferenceActive[cam.stream_key] && trackFps[cam.stream_key] != null && trackFps[cam.stream_key] > 0
-                        ? ` (${trackFps[cam.stream_key].toFixed(1)})`
+                <td>{cam.online && cam.fps != null
+                  ? `${cam.fps.toFixed(1)}${
+                      cam.enabled && cam.trackFps != null && cam.trackFps > 0
+                        ? ` (${cam.trackFps.toFixed(1)})`
                         : ""}`
                   : "—"}</td>
                 <td>
                   <SegmentedToggle
-                    enabled={camEnabled}
-                    onChange={(on) => toggleInference(cam.stream_key, on)}
+                    enabled={cam.enabled}
+                    onChange={(on) => onToggle(cam.stream_key, on)}
                   />
                 </td>
                 <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                  <button
-                    onClick={() => {
-                      setEditCam(cam);
-                      setFormOpen(true);
-                    }}
-                  >
+                  <button onClick={() => onEdit(cam)}>
                     수정
                   </button>{" "}
-                  <button className="danger" onClick={() => deleteCam(cam)}>
+                  <button className="danger" onClick={() => onDelete(cam)}>
                     삭제
                   </button>
                 </td>
               </tr>
-            );
-          })}
-        </tbody>
-      </table>
+            ))}
+          </tbody>
+        </table>
+      </div>
 
       <section className="gpu-util-control" aria-labelledby="gpu-util-label">
         <div className="gpu-util-copy">
@@ -407,41 +418,21 @@ export default function CamerasPage() {
             min="10"
             max="100"
             step="1"
-            value={gpuUtilTargetPct}
-            onChange={(event) => {
-              gpuUtilUserTouchedRef.current = true;
-              setError("");
-              setGpuUtilTargetPct(Number(event.target.value));
-            }}
+            value={gpuTarget}
+            onChange={(event) => onGpuChange(Number(event.target.value))}
           />
-          <output htmlFor="gpu-util-target">{gpuUtilTargetPct}%</output>
+          <output htmlFor="gpu-util-target">{gpuTarget}%</output>
         </div>
         <div className="gpu-util-duty" aria-live="polite">
           <span>현재 측정</span>
-          <strong>{gpuUtilDutyPct.toFixed(0)}%</strong>
+          <strong>{gpuDuty.toFixed(0)}%</strong>
         </div>
       </section>
 
       <section className="live-section">
         <h2 className="grid-heading">실시간 그리드</h2>
-        <CameraGrid
-          cams={cams}
-          onFps={handleFps}
-          onTrackFps={handleTrackFps}
-          onTrackEvent={handleTrackEvent}
-          inferenceActive={inferenceActive}
-          epochs={playerEpoch}
-        />
+        {children}
       </section>
-
-      <TrackGalleryPanel cams={cams} trackEvents={trackEvents} />
-
-      <CameraFormModal
-        open={formOpen}
-        editCam={editCam}
-        onClose={() => setFormOpen(false)}
-        onSave={handleSave}
-      />
     </main>
   );
 }

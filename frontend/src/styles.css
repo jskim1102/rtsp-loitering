@@ -38,6 +38,10 @@ h1 {
 }
 
 /* 테이블 — 목록/CRUD */
+.camera-table-scroll {
+  overflow-x: auto;
+}
+
 table {
   width: 100%;
   border-collapse: collapse;
@@ -154,14 +158,11 @@ input {
   gap: 8px;
 }
 
-.grid-cell {
+.grid-cell,
+.zone-modal-view {
   position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  background: #e5e7eb; /* 회색 placeholder — phase4 에서 JPEG 플레이어로 교체 시 #000 */
+  container-type: size;
+  background: #e5e7eb;
   aspect-ratio: 16 / 9;
   overflow: hidden;
 }
@@ -366,197 +367,182 @@ input {
   color: #9ca3af;
 }
 
-/* Track ID 갤러리 — specs/design-tracking.md 수치 계약. */
-.track-gallery {
-  margin-top: 24px;
-}
-
-.track-gallery-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 8px;
-}
-
-.track-gallery-head h2 {
-  margin: 0;
-  font-size: 16px;
-}
-
-.track-gallery-actions {
-  display: flex;
-  align-items: baseline;
-  gap: 16px;
-}
-
-.track-counters {
-  display: flex;
-  gap: 16px;
-  align-items: baseline;
-  font-variant-numeric: tabular-nums;
-}
-
-.track-counter-label {
-  margin-right: 4px;
-  font-size: 11px;
-  color: #6b7280;
-}
-
-.track-counter-value {
-  font-size: 18px;
-  font-weight: 600;
-}
-
-.tracker-reset-note {
-  margin: 0 0 8px;
-  padding: 6px 10px;
-  font-size: 12px;
-  color: #b45309;
-  background: #fffbeb;
-  border: 1px solid #fde68a;
-  border-radius: 4px;
-}
-
-.track-tiles {
+/* V2 — 같은 영상 사각형 안에 마스크, 영역, 이름표를 겹친다. */
+.video-surface {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-  gap: 8px;
-}
-
-.track-empty {
-  padding: 16px 0;
-  font-size: 12px;
-  color: #9ca3af;
-}
-
-.track-tile {
+  place-items: center;
   overflow: hidden;
-  background: #fff;
-  border: 1px solid #e5e7eb;
-  border-radius: 4px;
+  container-type: inline-size;
 }
 
-.track-tile-thumb {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  aspect-ratio: 3 / 4;
-  background: #111827;
-}
-
-.track-tile-thumb img,
-.track-tile-thumb svg {
+.track-masks,
+.zone-outline,
+.mock-video,
+.zone-input {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: contain;
 }
 
-.track-tile-meta {
-  display: grid;
-  gap: 2px;
-  padding: 6px 8px;
+.track-masks,
+.zone-outline,
+.track-label {
+  pointer-events: none;
 }
 
-.track-tile-id {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-weight: 600;
+.track-masks :is(rect, polygon),
+.zone-outline > * {
+  vector-effect: non-scaling-stroke;
 }
 
-.track-tile-id-label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+.zone-outline {
+  stroke: #fff;
+  stroke-width: 2px;
+  fill: rgba(255, 255, 255, 0.1);
 }
 
-.track-tile-swatch {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
+.zone-active {
+  stroke: #dc2626;
+  stroke-width: 3px;
+  fill: rgba(220, 38, 38, 0.28);
 }
 
-.track-badge {
-  font-size: 11px;
-  font-weight: 400;
+.zone-edit,
+.zone-draw {
+  stroke: #2563eb;
+  stroke-dasharray: 6px 4px;
+  fill: rgba(37, 99, 235, 0.1);
 }
 
-.track-badge-on {
-  color: #16a34a;
+.zone-draw {
+  fill: none;
 }
 
-.track-badge-off {
-  color: #9ca3af;
+.zone-keyline {
+  fill: none;
+  stroke: rgba(0, 0, 0, 0.4);
+  stroke-width: 4px;
+  stroke-dasharray: none;
 }
 
-.track-tile-cam {
-  font-size: 11px;
-  color: #6b7280;
+.zone-active .zone-keyline {
+  stroke-width: 5px;
 }
 
-.track-tile-time {
-  font-size: 11px;
-  color: #9ca3af;
+.track-label {
+  position: absolute;
+  z-index: 1;
+  padding: 2px 4px;
+  color: #fff;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
 }
 
-/* 전역 tracker 선택 — specs/design-tracking.md §6 수치 계약. */
-.tracker-switch {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 3px;
-  margin-bottom: 20px;
-  padding: 3px;
-  background: #fff;
-  border: 1px solid #e5e7eb;
-  border-radius: 6px;
+@container (width < 480px) {
+  .track-label { font-size: 11px; }
 }
 
-.tracker-switch-item {
-  min-width: 0;
-  height: 34px;
-  padding: 0;
-  color: #6b7280;
-  background: transparent;
-  border: 0;
-  border-radius: 4px;
+button.video-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  min-height: 28px;
+  padding: 3px 8px;
   font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
+  color: #fff;
+  background: rgba(17, 24, 39, 0.72);
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+button.video-btn:hover:not(:disabled) {
+  background: rgba(17, 24, 39, 0.92);
+}
+
+.zone-status {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 4px 8px;
+  overflow: hidden;
+  font-size: 12px;
+  color: #fff;
   white-space: nowrap;
+  text-overflow: ellipsis;
+  background: rgba(17, 24, 39, 0.78);
+  font-variant-numeric: tabular-nums;
 }
 
-.tracker-switch-item:hover:not(:disabled) {
-  background: #f3f4f6;
+.zone-status.is-loitering {
+  background: #dc2626;
+  font-weight: 600;
 }
 
-.tracker-switch-item.on,
-.tracker-switch-item.on:hover:not(:disabled) {
-  color: #fff;
-  background: #111827;
+.modal.zone-modal {
+  width: min(960px, calc(100% - 32px));
+  max-width: none;
+  max-height: calc(100% - 32px);
+  border: 0;
+  color: inherit;
 }
 
-.tracker-switch-item:disabled {
-  color: #d1d5db;
-  cursor: not-allowed;
-  opacity: 1;
+.zone-modal::backdrop { background: rgba(0, 0, 0, 0.4); }
+
+.zone-modal-hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #6b7280;
 }
 
-.tracker-switch-item.on:disabled {
-  color: #fff;
-  background: #111827;
+.zone-modal .modal-actions { flex-wrap: wrap; }
+.zone-modal .danger { margin-right: auto; }
+
+.zone-input { touch-action: none; }
+.zone-input.drawing { cursor: crosshair; }
+
+.zone-input:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: -2px;
 }
 
-.tracker-switch-error {
-  margin-top: -12px;
-  margin-bottom: 20px;
+button.zone-handle,
+button.zone-handle:hover:not(:disabled) {
+  position: absolute;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  transform: translate(-50%, -50%);
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: grab;
 }
 
-.tracker-switch-preparing {
-  margin-top: -12px;
-  margin-bottom: 20px;
-  font-size: 13px;
-  opacity: 0.8;
+.zone-handle::after {
+  content: "";
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  border: 2px solid #2563eb;
+  border-radius: 50%;
+  background: #fff;
+}
+
+.zone-handle.can-close::after { width: 16px; height: 16px; }
+
+.mock-video { background: linear-gradient(#4b5563, #1f2937); }
+
+.mock-camera-name {
+  position: absolute;
+  top: 4px;
+  left: 8px;
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 11px;
 }

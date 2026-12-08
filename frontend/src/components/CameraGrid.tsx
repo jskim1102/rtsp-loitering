@@ -1,108 +1,127 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import type { Cam } from "../pages/CamerasPage";
+import { useTracksWs } from "../hooks/useTracksWs";
+import { LOITER_SECONDS, type Loitering, type Zone } from "../utils/loitering";
+import TrackingOverlay, { type OverlayProps } from "./TrackingOverlay";
 import WhepPlayer from "./WhepPlayer";
-import TrackingOverlay from "./TrackingOverlay";
-import {
-  useTracksWs,
-  type TrackLifecycleEvent,
-} from "../hooks/useTracksWs";
+import ZoneEditor from "./ZoneEditor";
 
-// 사용자 오버라이드(게이트2) — 1줄 최대 4칸, 4 채워지면 다음 줄로 wrap.
-function getGridColumns(count: number): number {
-  return Math.min(Math.max(count, 1), 4);
+export function GridLayout({ count, children }: { count: number; children: ReactNode }) {
+  if (!count) return <p className="grid-empty">등록된 카메라가 없습니다.</p>;
+  return <div className="grid" style={{ gridTemplateColumns: `repeat(${Math.min(count, 4)}, minmax(0, 1fr))` }}>{children}</div>;
+}
+
+function ZoneStatus({ state }: { state: Loitering }) {
+  const count = state.enteredAt.size;
+  if (!count || state.refId === null) return null;
+  if (state.startedAt !== null) {
+    const seconds = Math.floor(state.now - state.startedAt);
+    const elapsed = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+    return <div className="zone-status is-loitering" role="status">배회 중 {elapsed} · 영역 안 {count}명</div>;
+  }
+  const remaining = Math.ceil(state.enteredAt.get(state.refId)! + LOITER_SECONDS - state.now);
+  return <div className="zone-status" role="status">영역 안 {count}명 · 판정까지 {remaining}초</div>;
+}
+
+interface TileProps extends OverlayProps {
+  name: string;
+  aspect?: number;
+  picture: ReactNode;
+  editorPicture?: ReactNode;
+  onZoneChange: (zone: Zone) => void;
+}
+
+export function CameraTile({
+  name, aspect = 16 / 9, picture, editorPicture, zone, onZoneChange, ...overlay
+}: TileProps) {
+  const [editing, setEditing] = useState(false);
+
+  function view(editor?: ReactNode) {
+    // object-fit: contain 영상의 실제 사각형에 추적, 영역, 포인터 좌표를 함께 맞춘다.
+    return (
+      <div className="video-surface" style={{ width: `min(100%, ${aspect * 100}cqh)`, aspectRatio: aspect }}>
+        {editor ? editorPicture ?? picture : picture}
+        <TrackingOverlay {...overlay} zone={editor ? null : zone} />
+        {editor}
+      </div>
+    );
+  }
+  return (
+    <>
+      <div className="grid-cell" role="group" aria-label={name}>
+        {view()}
+        <button className="video-btn" aria-haspopup="dialog" onClick={() => setEditing(true)}>
+          {zone ? "영역 편집" : "영역 그리기"}
+        </button>
+        {zone && overlay.loitering && <ZoneStatus state={overlay.loitering} />}
+      </div>
+      {editing && <ZoneEditor name={name} zone={zone} renderView={view}
+        onClose={() => setEditing(false)} onSave={(next) => {
+          if (JSON.stringify(next) !== JSON.stringify(zone)) onZoneChange(next);
+          setEditing(false);
+        }} />}
+    </>
+  );
 }
 
 interface Props {
   cams: Cam[];
   onFps?: (streamKey: string, fps: number) => void;
-  // 카메라별 track 메시지 도착률을 상위(CamerasPage)로 보고.
   onTrackFps?: (streamKey: string, fps: number) => void;
-  onTrackEvent?: (event: TrackLifecycleEvent) => void;
-  // 카메라별 추론 실활성 여부(추론 ON && 모델≥1) — 이 플래그가 좌표 WS/캡처와 마스크 표시를
-  //   둘 다 게이트한다: OFF 면 WS 를 안 열어 backend 추론 캡처 미기동 + 마스크 숨김
-  //   (아래 GridCell 참고, codex #4). ON 전환 시 WS 개방→start_capture(RTSP cold open).
   inferenceActive: Record<string, boolean>;
-  // 카메라별 remount epoch(부모가 RTSP 변경 편집마다 bump) — GridCell key 에 넣어 셀 remount 트리거.
   epochs?: Record<number, number>;
 }
 
-// 셀 = WhepPlayer(WebRTC <video>) + 그 위 TrackingOverlay(canvas).
-function GridCell({
-  cam,
-  onFps,
-  onTrackFps,
-  onTrackEvent,
-  inferenceOn,
-}: {
+function GridCell({ cam, onFps, onTrackFps, inferenceOn, zone, onZoneChange }: {
   cam: Cam;
-  onFps?: (streamKey: string, fps: number) => void;
-  onTrackFps?: (streamKey: string, fps: number) => void;
-  onTrackEvent?: (event: TrackLifecycleEvent) => void;
+  onFps: Props["onFps"];
+  onTrackFps: Props["onTrackFps"];
   inferenceOn: boolean;
+  zone: Zone;
+  onZoneChange: (zone: Zone) => void;
 }) {
-  // WhepPlayer 의 <video> 를 TrackingOverlay 와 공유한다.
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  // tracking WS 는 추론 ON(inferenceOn) 일 때만 연결한다. WS connect==backend start_capture,
-  //   disconnect==stop_capture (backend ipcam.py) 이므로, OFF 면 WS 를 열지 않아 백엔드
-  //   추론 캡처(별도 RTSP 디코드)가 아예 기동되지 않는다 — spec: OFF = WHEP raw 영상만.
-  //   ON 으로 토글하면 그때 WS 가 열려 start_capture 가 RTSP 를 cold open(카메라당 수 초)
-  //   한 뒤 마스크가 뜬다 — 수용한 트레이드오프다. 이전의 always-warm 방식은 최대 16대 카메라에서
-  //   OFF 상태에서도 CPU/네트워크를 낭비했다(codex #4).
-  const { items, frameW, frameH, trackFps } = useTracksWs(
-    cam.stream_key,
-    inferenceOn,
-    onTrackEvent,
-  );
-  // track fps 를 상위로 보고 — 렌더 중 setState 금지이므로 effect 에서.
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [video, setVideo] = useState({ w: 0, h: 0, stream: null as HTMLVideoElement["srcObject"] });
+  const { items, frameW, frameH, trackFps } = useTracksWs(cam.stream_key, inferenceOn);
+
   useEffect(() => {
-    onTrackFps?.(cam.stream_key, trackFps);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [trackFps, cam.stream_key]);
+    const element = videoRef.current;
+    if (!element) return;
+    const update = () => setVideo({ w: element.videoWidth, h: element.videoHeight, stream: element.srcObject });
+    element.addEventListener("loadedmetadata", update);
+    element.addEventListener("resize", update);
+    update();
+    return () => {
+      element.removeEventListener("loadedmetadata", update);
+      element.removeEventListener("resize", update);
+    };
+  }, []);
+  useEffect(() => { onTrackFps?.(cam.stream_key, trackFps); }, [cam.stream_key, onTrackFps, trackFps]);
+
   return (
-    <div className="grid-cell">
-      <WhepPlayer
-        streamKey={cam.stream_key}
-        videoRef={videoRef}
-        onFps={(fps) => onFps?.(cam.stream_key, fps)}
-      />
-      <TrackingOverlay
-        videoRef={videoRef}
-        tracks={inferenceOn ? items : []}
-        frameW={frameW}
-        frameH={frameH}
-      />
-    </div>
+    <CameraTile name={cam.name} zone={zone} onZoneChange={onZoneChange}
+      aspect={video.h ? video.w / video.h : 16 / 9}
+      tracks={inferenceOn && video.w ? items : []} frameW={frameW || video.w || 1} frameH={frameH || video.h || 1}
+      picture={<WhepPlayer streamKey={cam.stream_key} videoRef={videoRef} onFps={(fps) => onFps?.(cam.stream_key, fps)} />}
+      editorPicture={video.stream
+        ? <video autoPlay muted playsInline className="grid-cell-video" ref={(el) => {
+            if (el && el.srcObject !== video.stream) el.srcObject = video.stream;
+          }} />
+        : <span className="grid-cell-nosignal">신호 없음</span>}
+    />
   );
 }
 
-export default function CameraGrid({
-  cams,
-  onFps,
-  onTrackFps,
-  onTrackEvent,
-  inferenceActive,
-  epochs,
-}: Props) {
-  if (cams.length === 0) {
-    return <p className="grid-empty">등록된 카메라가 없습니다.</p>;
-  }
-
-  const columns = getGridColumns(cams.length);
-
+export default function CameraGrid({ cams, onFps, onTrackFps, inferenceActive, epochs }: Props) {
+  const [zones, setZones] = useState<Record<string, Zone>>({});
   return (
-    <div className="grid" style={{ gridTemplateColumns: `repeat(${columns}, 1fr)` }}>
+    <GridLayout count={cams.length}>
       {cams.map((cam) => (
-        // key 에 epoch 포함 — 부모가 RTSP 변경 편집 시 bump → 셀 remount → WHEP 재연결.
-        // (응답 rtsp_url 은 마스킹이라 비번-only 변경을 못 잡아 key 재료로 부족하다.)
-        <GridCell
-          key={`${cam.id}-${epochs?.[cam.id] ?? 0}`}
-          cam={cam}
-          onFps={onFps}
-          onTrackFps={onTrackFps}
-          onTrackEvent={onTrackEvent}
-          inferenceOn={inferenceActive[cam.stream_key] ?? false}
-        />
+        <GridCell key={`${cam.id}-${epochs?.[cam.id] ?? 0}`} cam={cam}
+          onFps={onFps} onTrackFps={onTrackFps} inferenceOn={inferenceActive[cam.stream_key] ?? false}
+          zone={zones[cam.stream_key] ?? null} onZoneChange={(zone) => setZones((prev) => ({ ...prev, [cam.stream_key]: zone }))} />
       ))}
-    </div>
+    </GridLayout>
   );
 }

@@ -35,7 +35,7 @@ test("화면 코드에 포트 · 자격증명 빌드 변수와 절대 주소 도
     assert.doesNotMatch(text, /VITE_/, `${name} 에 VITE_ 빌드 변수가 남아 있다`);
     assert.doesNotMatch(text, /btoa\(/, `${name} 에 Basic 인코딩이 남아 있다`);
     assert.doesNotMatch(text, /useApi|apiBase|whepBase/, `${name} 가 지운 useApi 를 쓴다`);
-    // SVG 네임스페이스(xmlns="http://www.w3.org/2000/svg" — dev/MockTrackingPreview 의 가짜 썸네일)는 주소가 아니다.
+    // SVG 네임스페이스는 요청 주소가 아니다.
     assert.doesNotMatch(text.replaceAll(/xmlns="[^"]*"/g, ""), /["'`](https?|wss?):\/\//, `${name} 에 절대 주소가 남아 있다`);
   }
 });
@@ -54,15 +54,9 @@ test("카메라 API · 상태 SSE · WHEP · 추적 WebSocket 을 같은 출처 
   const ws = await source("../src/hooks/useTracksWs.ts");
   assert.ok(ws.includes("sameOriginWsUrl(`/api/ipcams/${streamKey}/ws`)"));
 
-  // 추적 갤러리 · 추적기 선택 · 추론 설정도 같은 출처 상대 경로다.
+  assert.ok(page.includes("fetch(`/api/inference/config`)"));
   const tracks = await source("../src/hooks/useTracksApi.ts");
   assert.ok(tracks.includes("fetch(`/api/tracks`)") && tracks.includes("fetch(`/api/tracks/reset`"));
-  const tracker = await source("../src/components/TrackerSwitchBar.tsx");
-  assert.ok(tracker.includes("fetch(`/api/tracker`"));
-  const gallery = await source("../src/components/TrackGalleryPanel.tsx");
-  assert.doesNotMatch(gallery, /apiBase/, "썸네일 주소가 절대 주소 도우미를 쓴다");
-  // 썸네일은 항목 수만큼 /api/tracks/{id}/thumb 를 부른다 — 지연 로딩이 없으면 nginx /api 한도(순간 250)에 걸려 429 가 난다.
-  assert.match(gallery, /<img[^>]*loading="lazy"/s, "썸네일 <img> 에 loading=\"lazy\" 가 없다");
 });
 
 
