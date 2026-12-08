@@ -9,24 +9,54 @@
 #          (reloader/워커 잔존 레이스 방지 — §5.5).
 #   로그 = .dev-logs/<service>.log, pid = .dev.pids
 #
-# ── 가변부: 이 프로젝트의 서비스 정의 (작업자는 여기만 채운다) ──────────────
+# ── 가변부: 이 프로젝트의 서비스 정의 (CTO/Codex 는 여기만 채운다) ──────────
 # SERVICES: "이름|작업디렉토리|기동커맨드" 한 줄씩. 커맨드는 exec 로 끝나는
 # bash -c 문자열 — env 치환(DB/MTX 호스트 등 §5.5 미러링)은 커맨드 안에서.
 project_services() {
+  # mediamtx(self-host, image-only)는 compose 수명주기로 별도 관리 — dev.sh 는 native 앱만.
+  # backend: docker-entrypoint 동치 (alembic upgrade head 후 uvicorn, RULES §9) +
+  #   native 는 mediamtx 를 호스트 게시포트로 호출(.env 의 docker DNS 값 override).
+  #   SSE 연결이 열려 있으면 --reload·종료가 멈춘다 — 8초 뒤 남은 연결을 끊는다.
+  # frontend: Vite 개발 서버가 /api 는 백엔드로, WHEP 는 MediaMTX 로 넘긴다 (배포의 frontend 프록시와 같은 경로).
+  #   추적 결과 WebSocket(/api/ipcams/<stream_key>/ws)도 /api 프록시로 넘어간다 — vite.config.ts 의 ws: true 가 있어야 한다.
+  #   VITE_ 이름은 화면 코드에 드러나므로 쓰지 않는다 — vite.config.ts 가 loadEnv 로 읽는다. 접두사 기본값은 backend 와 같다.
   SERVICES=(
-    "backend|backend|source .venv/bin/activate && exec uvicorn app.main:app --host 0.0.0.0 --port ${BACKEND_PORT} --reload"
-    "frontend|frontend|exec npm run dev -- --host 0.0.0.0 --port ${FRONTEND_PORT}"
+    "backend|backend|source .venv/bin/activate && export YOLO_AUTOINSTALL=false && export MEDIAMTX_API='http://127.0.0.1:${MEDIAMTX_API_PORT}' && export MEDIAMTX_PATH_PREFIX=\${MEDIAMTX_PATH_PREFIX:-rtsp_loitering} && alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port ${BACKEND_PORT} --reload --timeout-graceful-shutdown 8"
+    "frontend|frontend|BACKEND_PORT='${BACKEND_PORT}' MEDIAMTX_WEBRTC_PORT='${MEDIAMTX_WEBRTC_PORT}' MEDIAMTX_PATH_PREFIX='${MEDIAMTX_PATH_PREFIX:-rtsp_loitering}' MEDIAMTX_VIEWER_USER='${MEDIAMTX_VIEWER_USER:-viewer_rtsp_loitering}' MEDIAMTX_VIEWER_PASS='${MEDIAMTX_VIEWER_PASS:-}' exec npm run dev -- --host 0.0.0.0 --port ${FRONTEND_PORT}"
   )
-  # up 에서 port-free 를 확인할 포트 (기본: backend+frontend)
   PORTS=("${BACKEND_PORT}" "${FRONTEND_PORT}")
 }
 
-# 선택 훅: docker 의존(예: self-host mediamtx)·alembic 등 up 직전/down 직후 작업.
-pre_up()    { :; }   # 예: docker compose up -d mediamtx
-post_down() { :; }   # 예: docker compose stop mediamtx
-# 선택 훅: up/down 외 프로젝트 전용 서브커맨드 (예: perf-eval-gen 의 `py`).
+pre_up()    { docker compose up -d mediamtx; }
+post_down() { docker compose stop mediamtx; }
 project_extra() { echo "usage: ./dev.sh up|down"; exit 2; }
 # ── 가변부 끝 ───────────────────────────────────────────────────────────────
+
+load_env_file() {
+  local env_file="$1" line key value first last
+  [ -f "$env_file" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    case "$line" in ''|\#*) continue ;; esac
+    case "$line" in *=*) ;; *) continue ;; esac
+    key="${line%%=*}"
+    value="${line#*=}"
+    [[ "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+    if [ "${#value}" -ge 2 ]; then
+      first="${value:0:1}"
+      last="${value: -1}"
+      if { [ "$first" = '"' ] && [ "$last" = '"' ]; } || \
+         { [ "$first" = "'" ] && [ "$last" = "'" ]; }; then
+        value="${value:1:${#value}-2}"
+      fi
+    fi
+    export "$key=$value"
+  done < "$env_file"
+}
+
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+  return 0
+fi
 
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -35,10 +65,7 @@ cd "$(dirname "$0")"
 # 사고 방지 + docker env_file 파싱과 의미 동치 (§5.5 env 미러링).
 if [ -f .env ]; then
   set -a
-  while IFS= read -r line; do
-    case "$line" in ''|\#*) continue ;; esac
-    case "$line" in *=*) export "${line%%=*}=${line#*=}" ;; esac
-  done < .env
+  load_env_file .env
   set +a
 fi
 PIDFILE=.dev.pids
@@ -52,6 +79,20 @@ sys.exit(0 if s.connect_ex(('127.0.0.1',int('$1')))==0 else 1)"; }
 wait_port_free() {
   for _ in $(seq 1 50); do port_in_use "$1" || return 0; sleep 0.1; done
   echo "warn: port $1 이 비워지지 않음" >&2; return 1
+}
+
+wait_port_listen() {
+  local port="$1" pid="$2" name="$3"
+  for _ in $(seq 1 100); do
+    port_in_use "$port" && return 0
+    if ! kill -0 "$pid" 2>/dev/null; then
+      echo "error: $name 기동 실패 — $LOGDIR/$name.log 확인" >&2
+      return 1
+    fi
+    sleep 0.1
+  done
+  echo "error: $name 포트 $port LISTEN 대기 시간 초과 — $LOGDIR/$name.log 확인" >&2
+  return 1
 }
 
 case "${1:-}" in
@@ -69,15 +110,15 @@ case "${1:-}" in
     done
     mkdir -p "$LOGDIR"
     pre_up
+    service_index=0
     for svc in "${SERVICES[@]}"; do
       name="${svc%%|*}"; rest="${svc#*|}"; dir="${rest%%|*}"; cmd="${rest#*|}"
       setsid bash -c "cd '$dir' && $cmd" >"$LOGDIR/$name.log" 2>&1 &
       pid=$!
       echo "$pid" >>"$PIDFILE"
-      sleep 0.7
-      if ! kill -0 "$pid" 2>/dev/null; then
-        echo "error: $name 기동 실패 — $LOGDIR/$name.log 확인" >&2; exit 1
-      fi
+      port="${PORTS[$service_index]}"
+      wait_port_listen "$port" "$pid" "$name" || exit 1
+      service_index=$((service_index + 1))
     done
     echo "up — ports: ${PORTS[*]} (logs: $LOGDIR/)"
     ;;
@@ -86,7 +127,7 @@ case "${1:-}" in
     [ -f "$PIDFILE" ] || { echo "not running"; exit 0; }
     while read -r pid; do kill -- "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true; done <"$PIDFILE"
     rm -f "$PIDFILE"
-    for port in "${PORTS[@]}"; do wait_port_free "$port"; done
+    for port in "${PORTS[@]}"; do wait_port_free "$port" || true; done
     post_down
     echo "down — ports free: ${PORTS[*]}"
     ;;

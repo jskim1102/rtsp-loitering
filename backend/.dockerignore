@@ -1,0 +1,15 @@
+# 호스트 venv 가 이미지에 COPY 되면 uvicorn 깨짐 (poetry-venv-dockerignore-trap)
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+deepeye.db
+.env
+models/
+*.pt
+
+# 서명키 · 인증서는 이미지에 넣지 않는다 (실행할 때 넣는다)
+*.pem
+keys/
+
+weights/

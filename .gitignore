@@ -13,3 +13,11 @@ specs/
 DESIGN.md
 .source/
 .sources/
+certs/*
+!certs/.gitkeep
+*.db
+*.sqlite*
+*.pt
+backend/.env
+backend/models/
+/backend/weights/
