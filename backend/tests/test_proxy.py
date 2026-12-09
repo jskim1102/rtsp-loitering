@@ -382,11 +382,10 @@ def test_dev_sh_passes_proxy_settings_to_vite_without_vite_prefix() -> None:
 # ─── 조각 G: 안내 (R-14) ───
 
 
-@pytest.mark.skip(reason="setup 스크립트는 phase4.ckpt2")
 def test_setup_scripts_point_to_https_entrance() -> None:
     """setup.cmd 는 setup.ps1 을 부르기만 하므로 두 파일만 본다."""
-    assert "https://localhost:%s" in _read("setup.sh")
-    assert "https://localhost:$port" in _read("setup.ps1")
+    assert "접속 : https://localhost:%s" in _read("setup.sh")
+    assert "접속 : https://localhost:$port" in _read("setup.ps1")
     assert "http://localhost" not in _read("setup.sh") + _read("setup.ps1")
 
 

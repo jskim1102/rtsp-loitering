@@ -81,7 +81,6 @@ services:
     # 빌드에는 포트·자격증명을 넣지 않는다 — 넣은 값은 화면 번들에 그대로 남는다 (아래 environment 로 실행 때 받음).
     build:
       context: ./frontend
-    image: rtsp-loitering-frontend:dev
     pull_policy: build
     container_name: rtsp-loitering-frontend
     environment:

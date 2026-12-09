@@ -40,8 +40,7 @@ def test_compose_builds_backend_and_frontend_on_this_pc() -> None:
     for name, service in (("backend", backend), ("frontend", frontend)):
         assert re.search(rf"build:\s+context: \./{name}\b", service), f"{name} 을 이 PC 에서 빌드하지 않는다"
         assert "ghcr.io" not in service
-    # 이미지 이름은 compose 기본값(rtsp-loitering-backend) 그대로 — setup 의 추론 장치 확인이 이 이름으로 부른다.
-    assert "image:" not in backend
+        assert "image:" not in service  # Compose 기본 이름 rtsp-loitering-<서비스>를 쓴다.
     assert "pull_policy" not in backend
     assert "pull_policy: build" in frontend
     assert "http://127.0.0.1:8000/api/health" in backend
