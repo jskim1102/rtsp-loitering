@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { emptyLoitering, maskCoverage, stepLoitering, type Point } from "../src/utils/loitering.ts";
+import { emptyLoitering, maskCoverage, stepLoitering } from "../src/utils/loitering.ts";
+import type { Point } from "../src/utils/tracking.ts";
 
 const a = { id: 7, coverage: 1 };
 const b = { id: 9, coverage: 1 };

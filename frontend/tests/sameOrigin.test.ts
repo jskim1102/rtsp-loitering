@@ -35,6 +35,7 @@ test("화면 코드에 포트 · 자격증명 빌드 변수와 절대 주소 도
     assert.doesNotMatch(text, /VITE_/, `${name} 에 VITE_ 빌드 변수가 남아 있다`);
     assert.doesNotMatch(text, /btoa\(/, `${name} 에 Basic 인코딩이 남아 있다`);
     assert.doesNotMatch(text, /useApi|apiBase|whepBase/, `${name} 가 지운 useApi 를 쓴다`);
+    assert.doesNotMatch(text, /\/api\/tracks\b/, `${name} 가 지운 갤러리 API를 부른다`);
     // SVG 네임스페이스는 요청 주소가 아니다.
     assert.doesNotMatch(text.replaceAll(/xmlns="[^"]*"/g, ""), /["'`](https?|wss?):\/\//, `${name} 에 절대 주소가 남아 있다`);
   }
@@ -55,8 +56,6 @@ test("카메라 API · 상태 SSE · WHEP · 추적 WebSocket 을 같은 출처 
   assert.ok(ws.includes("sameOriginWsUrl(`/api/ipcams/${streamKey}/ws`)"));
 
   assert.ok(page.includes("fetch(`/api/inference/config`)"));
-  const tracks = await source("../src/hooks/useTracksApi.ts");
-  assert.ok(tracks.includes("fetch(`/api/tracks`)") && tracks.includes("fetch(`/api/tracks/reset`"));
 });
 
 

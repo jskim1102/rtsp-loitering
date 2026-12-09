@@ -12,8 +12,8 @@ import cv2
 import numpy as np
 
 from app import config as settings
-from app.tracking.detector import _auto_device
-from app.tracking.sam3_adapter import BackendTrack, _mask_polygon, _prune_mapping
+from app.tracking.confirm import RawTrack
+from app.tracking.detector import _auto_device, mask_polygon
 
 
 class _Motion:
@@ -88,6 +88,13 @@ class _Camera:
     cache: Any = None
 
 
+def _prune_mapping(mapping, limit):
+    if not isinstance(mapping, dict) or len(mapping) <= limit:
+        return
+    for key in sorted(mapping)[:-limit]:
+        mapping.pop(key, None)
+
+
 def _prune(session, limit):
     _prune_mapping(session.processed_frames, limit)
     for store in (session.point_inputs_per_obj, session.mask_inputs_per_obj, session.frames_tracked_per_obj):
@@ -127,7 +134,7 @@ class Sam2Backend:
     def create_session(self, camera_id: str) -> _Camera:
         return _Camera()
 
-    def propagate(self, handle, frame_bgr) -> list[BackendTrack]:
+    def propagate(self, handle, frame_bgr) -> list[RawTrack]:
         from torch.nn.functional import pad
 
         rgb = np.ascontiguousarray(frame_bgr[:, :, ::-1])
@@ -163,11 +170,11 @@ class Sam2Backend:
             mask = interpolate(output.pred_masks.float(), (self.side, self.side), mode="bilinear", align_corners=False)
             mask = mask[:, :, :self.input_size, :self.input_size]
             mask = interpolate(mask, handle.shape, mode="bilinear", align_corners=False)
-            polygon = _mask_polygon((mask > 0).byte())
+            polygon = mask_polygon((mask > 0).byte())
             if polygon is None:
                 return None
             x, y, w, h = cv2.boundingRect(np.asarray(polygon, np.int32))
-            return BackendTrack(track_id, (x, y, x + w, y + h), polygon, score)
+            return RawTrack(track_id, (x, y, x + w, y + h), polygon, score)
 
     def add_object(self, handle, bbox) -> int:
         if handle.pixels is None:

@@ -5,23 +5,23 @@ from typing import AsyncIterator
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.config import CORS_ORIGINS, MAX_IPCAMS, cors_origin_list, logger
-from app.database import SessionLocal, init_db
+from app import config
+from app.config import CORS_ORIGINS, cors_origin_list, logger
+from app.database import SessionLocal
 from app.inference_api import inference_router
 from app.ipcam import router as ipcam_router
 from app.mediamtx import run_sync_loop
 from app.stream_status import hook_router
 from app.streaming.manager import manager as stream_manager
 from app.tracks_api import tracks_router
+from app.zone_api import restore_zones, router as zone_router
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """서버 시작/종료 시 리소스 관리."""
-    # alembic 이 스키마 정본이지만, 테스트/로컬 첫 실행 편의를 위해 init_db() 유지.
-    init_db()
-
-    # 단일 SAM3 tracker process + camera별 stateful session dispatch.
+    # 단일 SAMURAI 프로세스가 카메라별 추적 세션을 관리한다.
+    restore_zones()
     stream_manager.startup()
 
     # mediamtx path 동기화는 요청 처리와 분리된 스레드에서 서버 수명 동안 반복한다.
@@ -52,6 +52,7 @@ app.add_middleware(
 )
 
 app.include_router(ipcam_router)
+app.include_router(zone_router)
 app.include_router(hook_router)
 app.include_router(inference_router)
 app.include_router(tracks_router)
@@ -63,6 +64,6 @@ def health_check() -> dict[str, str]:
 
 
 @app.get("/api/config")
-def get_config() -> dict[str, int]:
-    """프론트가 사용할 런타임 설정 — 등록 cap(MAX_IPCAMS). 프론트 하드코딩 제거(P2-1)."""
-    return {"max_ipcams": MAX_IPCAMS}
+def get_config() -> dict[str, int | float]:
+    """카메라 등록 한도와 배회 대기 시간 표시에 쓰는 설정."""
+    return {"max_ipcams": config.MAX_IPCAMS, "loiter_seconds": config.LOITER_SECONDS}

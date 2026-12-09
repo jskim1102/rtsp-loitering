@@ -35,7 +35,6 @@ from app.config import (
 from app.inference import FrameRequest, InferenceResult
 from app.streaming.capture import SourceType, VideoCaptureThread
 from app.tracking.runner import TrackerRunner
-from app.tracking.gallery import TrackGallery
 
 logger = logging.getLogger("rtsp-loitering.streaming.manager")
 
@@ -219,7 +218,6 @@ class StreamManager:
         self._target_fps_max = max(0.0, target_fps_max)
 
         self._worker = TrackerRunner()
-        self._gallery = TrackGallery()
         self._latest_results: dict[str, InferenceResult] = {}
         self._results_lock = threading.Lock()
         self._telemetry = InferenceTelemetry()
@@ -393,9 +391,6 @@ class StreamManager:
         if became_idle:
             with self._results_lock:
                 self._latest_results.pop(source_id, None)
-            gallery = getattr(self, "_gallery", None)
-            if gallery is not None:
-                gallery.mark_camera_inactive(source_id)
         self._recompute_cadence()
 
     def replace_source(self, source_id: str, new_source: SourceType) -> bool:
@@ -479,9 +474,6 @@ class StreamManager:
         self._ensure_tracker_event_state()
         with self._tracker_events_lock:
             self._tracker_events.pop(source_id, None)
-        gallery = getattr(self, "_gallery", None)
-        if gallery is not None:
-            gallery.mark_camera_inactive(source_id)
         self._recompute_cadence()
 
     def _ensure_tracker_event_state(self) -> None:
@@ -739,6 +731,11 @@ class StreamManager:
     def get_source_latest_tracks(self, source_id: str) -> Optional[InferenceResult]:
         return self._get_latest_result(source_id)
 
+    def set_zone(self, source_id: str, points) -> None:
+        with self._results_lock:
+            self._worker.set_zone(source_id, points)
+            self._latest_results.pop(source_id, None)
+
     def _maybe_respawn_worker(self) -> None:
         """worker 프로세스가 죽었으면 respawn 한다 (fix19). shared state(_state)는 재사용되고 큐(in_q/out_q)는 재생성되며(fix21)
         worker_main 이 새 프로세스에서 모델을 lazy 재로드한다. respawn 폭주를 막으려 직전
@@ -785,12 +782,6 @@ class StreamManager:
         with self._results_lock:
             for camera_id in affected_camera_ids:
                 self._latest_results.pop(camera_id, None)
-        gallery = getattr(self, "_gallery", None)
-        if gallery is not None:
-            if reason in {"tracker_switch", "manual_reset"}:
-                gallery.reset()
-            else:
-                gallery.clear_cameras(affected_camera_ids)
         self._ensure_tracker_event_state()
         with self._tracker_events_lock:
             for camera_id in affected_camera_ids:
@@ -822,7 +813,7 @@ class StreamManager:
         def generation_is_current(result: InferenceResult) -> bool:
             check = getattr(self._worker, "is_current_generation", None)
             return not callable(check) or bool(
-                check(result.source_id, result.tracker_generation)
+                check(result.source_id, result.tracker_generation, result.zone_revision)
             )
 
         with self._telemetry_lock:
@@ -838,13 +829,10 @@ class StreamManager:
                     )
                     metrics.observe(result, alpha=self._telemetry.alpha)
 
-        accepted_results: list[InferenceResult] = []
         for result in results:
-            if not generation_is_current(result):
-                continue
             with self._results_lock:
                 with self._lock:
-                    if result.source_id not in self._captures:
+                    if result.source_id not in self._captures or not generation_is_current(result):
                         continue
                     current = self._latest_results.get(result.source_id)
                     if current is not None and (
@@ -856,47 +844,6 @@ class StreamManager:
                     ):
                         continue
                     self._latest_results[result.source_id] = result
-                    accepted_results.append(result)
-
-        # JPEG encode/write는 result/cache manager lock 밖에서 수행한다. 느린 디스크가
-        # dispatch와 latest-wins drain을 막아 새-track 결과 유실을 증폭하지 않게 한다.
-        gallery = getattr(self, "_gallery", None)
-        if gallery is None:
-            return
-        for result in accepted_results:
-            if not generation_is_current(result):
-                with self._results_lock:
-                    if self._latest_results.get(result.source_id) is result:
-                        self._latest_results.pop(result.source_id, None)
-                continue
-            observation = gallery.observe_with_ack(result)
-            with self._lock:
-                if result.source_id not in self._captures:
-                    gallery.discard_tracks(
-                        result.source_id,
-                        observation.created_track_ids,
-                    )
-                    continue
-
-                acknowledge = getattr(self._worker, "acknowledge_tracks", None)
-                if observation.acknowledged_track_ids and callable(acknowledge):
-                    acknowledged = acknowledge(
-                        result.source_id,
-                        observation.acknowledged_track_ids,
-                        generation=result.tracker_generation,
-                    )
-                    if not acknowledged:
-                        logger.warning(
-                            "Track gallery acknowledgement will retry: camera=%s ids=%s",
-                            result.source_id,
-                            observation.acknowledged_track_ids,
-                        )
-                if observation.events:
-                    self._ensure_tracker_event_state()
-                    with self._tracker_events_lock:
-                        self._tracker_events.setdefault(result.source_id, []).extend(
-                            observation.events
-                        )
 
     def _dispatch_loop(self) -> None:
         """worker.out_q → _latest_results 캐시 + worker 사망 watchdog(fix19). 별도 스레드.
@@ -978,12 +925,6 @@ class StreamManager:
             # OFF 시 캐시 비워서 raw 프레임으로 회귀
             with self._results_lock:
                 self._latest_results.clear()
-            gallery = getattr(self, "_gallery", None)
-            if gallery is not None:
-                with self._lock:
-                    camera_ids = list(self._captures)
-                for camera_id in camera_ids:
-                    gallery.mark_camera_inactive(camera_id)
         self._recompute_cadence()
 
     def set_inference_model(self, model_name: str) -> None:
@@ -1008,16 +949,6 @@ class StreamManager:
         self._worker.restart()
         self._emit_tracker_reset("manual_reset")
 
-    def get_tracks(self) -> dict[str, object]:
-        return self._gallery.snapshot()
-
-    def get_track_thumbnail(
-        self,
-        track_id: int,
-        camera_id: str | None = None,
-    ):
-        return self._gallery.thumbnail(track_id, camera_id)
-
     # ── per-source 추론 ON/OFF (각 카메라마다 독립적으로 제어) ──
 
     def is_source_inference_enabled(self, source_id: str) -> bool:
@@ -1032,9 +963,6 @@ class StreamManager:
         if not enabled:
             with self._results_lock:
                 self._latest_results.pop(source_id, None)
-            gallery = getattr(self, "_gallery", None)
-            if gallery is not None:
-                gallery.mark_camera_inactive(source_id)
         self._recompute_cadence()
         logger.info("Per-source inference: %s = %s", source_id, enabled)
 
@@ -1048,6 +976,7 @@ def tracks_to_json(result: InferenceResult) -> str:
     return json.dumps({
         "type": "tracks",
         "timestamp": result.timestamp,
+        "loitering": result.loitering,
         "frame": {"w": result.frame_w, "h": result.frame_h},
         "items": [
             {

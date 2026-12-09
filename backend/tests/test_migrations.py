@@ -1,28 +1,8 @@
 """alembic 마이그레이션 테스트 — 임시 DB 에 적용해 컬럼과 기존 행이 어떻게 되는지 본다."""
 
-from pathlib import Path
-
-import pytest
 from alembic import command
-from alembic.config import Config
 from alembic.script import ScriptDirectory
-from sqlalchemy import create_engine, inspect, text
-
-BACKEND = Path(__file__).resolve().parents[1]
-
-
-@pytest.fixture()
-def alembic_cfg(monkeypatch, tmp_path):
-    """임시 DB 를 가리키는 alembic 설정 — 개발 DB(backend/deepeye.db)를 건드리지 않는다."""
-    url = f"sqlite:///{tmp_path / 'migration.db'}"
-    # env.py 는 app.database.DATABASE_URL 을 읽는다.
-    monkeypatch.setattr("app.database.DATABASE_URL", url)
-    # ini 파일 없이 만든다 — env.py 가 ini 의 로깅 설정으로 다른 테스트의 로거를 끄지 않게.
-    cfg = Config()
-    cfg.set_main_option("script_location", str(BACKEND / "alembic"))
-    engine = create_engine(url)
-    yield cfg, engine
-    engine.dispose()
+from sqlalchemy import inspect, text
 
 
 def test_upgrade_adds_codec_column_with_existing_cameras_unknown(alembic_cfg):
@@ -73,4 +53,20 @@ def test_migrations_form_one_line_with_single_head(alembic_cfg):
     """정본(rtsp-streaming)의 migration 을 이 모듈 줄기(f7c2a9d3e1b4) 뒤에 이었다 — 갈래가 둘이면 `alembic upgrade head` 가 멈춘다."""
     cfg, _ = alembic_cfg
 
-    assert ScriptDirectory.from_config(cfg).get_heads() == ["7d6e38756974"]
+    assert ScriptDirectory.from_config(cfg).get_heads() == ["4ac86bf2d931"]
+
+
+def test_zone_migration_preserves_existing_cameras_on_upgrade_and_downgrade(alembic_cfg):
+    cfg, engine = alembic_cfg
+    command.upgrade(cfg, "7d6e38756974")
+    with engine.begin() as con:
+        con.execute(text("INSERT INTO ip_cams (name, rtsp_url, stream_key) VALUES ('a', 'rtsp://x/a', 'cam-a')"))
+
+    command.upgrade(cfg, "4ac86bf2d931")
+    with engine.connect() as con:
+        assert con.execute(text("SELECT stream_key, zone_points FROM ip_cams")).one() == ("cam-a", None)
+
+    command.downgrade(cfg, "7d6e38756974")
+    assert "zone_points" not in {c["name"] for c in inspect(engine).get_columns("ip_cams")}
+    with engine.connect() as con:
+        assert con.execute(text("SELECT stream_key FROM ip_cams")).scalar_one() == "cam-a"

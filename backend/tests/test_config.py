@@ -73,23 +73,14 @@ def test_cors_origin_list_parses_comma_separated_origins(raw, expected):
     assert app.config.cors_origin_list(raw) == expected
 
 
-def test_track_gallery_settings_are_bounded_and_storage_is_optional(monkeypatch):
-    config = _reload_config(
-        monkeypatch,
-        TRACK_GALLERY_MAX_ITEMS="999999",
-        TRACK_GALLERY_DIR="/var/tmp/rtsp-loitering-gallery",
-    )
-
-    assert config.TRACK_GALLERY_MAX_ITEMS == 10_000
-    assert config.TRACK_GALLERY_DIR == "/var/tmp/rtsp-loitering-gallery"
+def test_empty_or_retired_tracker_default_uses_samurai(monkeypatch):
+    assert _reload_config(monkeypatch, TRACKER_DEFAULT="").TRACKER_DEFAULT == "samurai"
+    assert _reload_config(monkeypatch, TRACKER_DEFAULT="sam3").TRACKER_DEFAULT == "samurai"
 
 
-def test_empty_tracker_checkpoint_uses_the_transformers_compatible_repository(
-    monkeypatch,
-):
-    config = _reload_config(monkeypatch, TRACKER_CHECKPOINT="")
-
-    assert config.TRACKER_CHECKPOINT == "facebook/sam3"
+def test_loitering_thresholds_from_environment(monkeypatch):
+    config = _reload_config(monkeypatch, LOITER_SECONDS="4.5", LOITER_INSIDE_RATIO="0.8", LOITER_EXIT_GRACE_SEC="1")
+    assert (config.LOITER_SECONDS, config.LOITER_INSIDE_RATIO, config.LOITER_EXIT_GRACE_SEC) == (4.5, 0.8, 1)
 
 
 def test_detector_conf_falls_back_and_clamps(monkeypatch):

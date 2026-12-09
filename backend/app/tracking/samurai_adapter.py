@@ -2,38 +2,11 @@
 
 from __future__ import annotations
 
-import cv2
-import numpy as np
-
 from app import config as settings
 from app.inference.models_dir import PRESET_MODELS
 from app.tracking.confirm import TrackConfirmer
-from app.tracking.detector import YoloSegDetector
+from app.tracking.detector import PolygonMask, YoloSegDetector
 from app.tracking.sam2_backend import Sam2Backend
-
-
-class _Mask:
-    def __init__(self, polygon):
-        self.area = 0
-        if polygon:
-            points = np.asarray(polygon, np.int32)
-            self.x, self.y, w, h = cv2.boundingRect(points)
-            self.pixels = np.zeros((h, w), np.uint8)
-            cv2.fillPoly(self.pixels, [points - np.array([self.x, self.y], np.int32)], 1)
-            self.area = cv2.countNonZero(self.pixels)
-
-    def iou(self, other):
-        if not self.area or not other.area:
-            return 0.0
-        x, y = max(self.x, other.x), max(self.y, other.y)
-        right = min(self.x + self.pixels.shape[1], other.x + other.pixels.shape[1])
-        bottom = min(self.y + self.pixels.shape[0], other.y + other.pixels.shape[0])
-        if right <= x or bottom <= y:
-            return 0.0
-        a = self.pixels[y-self.y:bottom-self.y, x-self.x:right-self.x]
-        b = other.pixels[y-other.y:bottom-other.y, x-other.x:right-other.x]
-        intersection = cv2.countNonZero(a & b)
-        return intersection / (self.area + other.area - intersection)
 
 
 class SamuraiAdapter:
@@ -79,11 +52,11 @@ class _SamuraiSession:
         self.frame_index += 1
         detections = self.adapter.detector.detect(frame)
         tracks = self.adapter.backend.propagate(self.handle, frame)
-        masks = {t.track_id: _Mask(t.polygon) for t in tracks}
+        masks = {t.track_id: PolygonMask(t.polygon) for t in tracks}
         self.unmatched_tracks = set(masks)
         # D18: track-side misses are bookkeeping only. SAM2 owns the output masks and lifetime observations.
         for detection in detections:
-            mask = _Mask(detection.polygon)
+            mask = PolygonMask(detection.polygon)
             overlaps = {track_id: mask.iou(other) for track_id, other in masks.items()}
             self.unmatched_tracks.difference_update(i for i, overlap in overlaps.items() if overlap >= 0.5)
             if detection.score >= 0.7 and max(overlaps.values(), default=0.0) < 0.1:
@@ -94,9 +67,6 @@ class _SamuraiSession:
         for track_id in gone:
             self.adapter.backend.remove_object(self.handle, track_id)
         return self.confirmer.observe(self.frame_index, [t for t in tracks if t.track_id not in gone])
-
-    def acknowledge_new_tracks(self, track_ids):
-        self.confirmer.acknowledge_new_tracks(track_ids)
 
     def reset(self):
         if self.handle is None:

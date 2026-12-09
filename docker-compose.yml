@@ -24,7 +24,7 @@ services:
     build:
       context: ./backend
     container_name: rtsp-loitering-backend
-    # 종료에 최대 14초쯤 걸린다 — 열린 SSE · 추론 WS 대기 8초(uvicorn) + 추적기(SAM3) 프로세스 정상 종료 대기 5초 + 정리.
+    # 종료에 최대 14초쯤 걸린다 — 열린 SSE · 추론 WS 대기 8초(uvicorn) + 추적기 프로세스 정상 종료 대기 5초 + 정리.
     # Docker 기본 대기 10초면 정리 도중 강제 종료(137)된다. 화면 · 추론 WS · 추적기를 켠 채 실측 13.8초, 여유를 두어 20초 (2026-12-04).
     stop_grace_period: 20s
     environment:
@@ -43,23 +43,18 @@ services:
       # mediamtx 인증 — backend user. 경로 등록·조회 API 만 쓴다 (추론은 카메라에 직접 붙어 mediamtx 를 읽지 않는다).
       MEDIAMTX_BACKEND_USER: ${MEDIAMTX_BACKEND_USER:-backend}
       MEDIAMTX_BACKEND_PASS: ${MEDIAMTX_BACKEND_PASS:?set MEDIAMTX_BACKEND_PASS in .env}
-      # tracker registry 기본값. concept prompt 는 UI에 노출하지 않는다.
-      TRACKER_DEFAULT: ${TRACKER_DEFAULT:-sam3}
+      TRACKER_DEFAULT: ${TRACKER_DEFAULT:-samurai}
       TRACKER_DEVICE: ${TRACKER_DEVICE:-}
-      TRACKER_CONCEPT_PROMPT: ${TRACKER_CONCEPT_PROMPT:-person}
       TRACK_CONFIRM_FRAMES: ${TRACK_CONFIRM_FRAMES:-3}
-      TRACKER_CHECKPOINT: ${TRACKER_CHECKPOINT:-facebook/sam3}
-      MOTIP_CHECKPOINT: ${MOTIP_CHECKPOINT:-}
       SAMURAI_CHECKPOINT: ${SAMURAI_CHECKPOINT:-facebook/sam2.1-hiera-base-plus}
       SAMURAI_MOTION: ${SAMURAI_MOTION:-1}
-      HF_TOKEN: ${HF_TOKEN:-}
       TRACKER_INPUT_SIZE: ${TRACKER_INPUT_SIZE:-560}
       TRACKER_FP16: ${TRACKER_FP16:-true}
       TRACKER_MEMORY_BANK_SIZE: ${TRACKER_MEMORY_BANK_SIZE:-7}
-      TRACKER_RECONDITION_EVERY_NTH_FRAME: ${TRACKER_RECONDITION_EVERY_NTH_FRAME:-16}
       TRACKER_MAX_VISION_FEATURES_CACHE_SIZE: ${TRACKER_MAX_VISION_FEATURES_CACHE_SIZE:-1}
-      TRACK_GALLERY_DIR: ${TRACK_GALLERY_DIR:-}
-      TRACK_GALLERY_MAX_ITEMS: ${TRACK_GALLERY_MAX_ITEMS:-500}
+      LOITER_SECONDS: ${LOITER_SECONDS:-10}
+      LOITER_INSIDE_RATIO: ${LOITER_INSIDE_RATIO:-0.95}
+      LOITER_EXIT_GRACE_SEC: ${LOITER_EXIT_GRACE_SEC:-2}
     # 포트를 호스트에 공개하지 않는다 — frontend 프록시가 /api 만 넘기고, 훅 알림 주소(/internal)는 밖에서 닿지 않는다.
     # BACKEND_PORT 는 dev.sh 가 호스트에서 백엔드를 띄울 때만 쓴다.
     healthcheck:
@@ -72,8 +67,7 @@ services:
       # SQLite DB 영속화 — named volume (원본 bind-mount `touch deepeye.db` 트랩 회피).
       - ipcam_db:/app/data
       - yolo_weights:/app/models
-      - ./backend/weights/motip:/app/weights/motip:ro
-      # gated SAM3 checkpoint cache — token은 env, weights는 image에 미동봉.
+      # SAM2.1 체크포인트 캐시.
       - hf_weights:/root/.cache/huggingface
     networks:
       - rtsp-loitering

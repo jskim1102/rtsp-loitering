@@ -1,13 +1,13 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent, ReactNode } from "react";
-import type { Point, Zone } from "../utils/loitering";
+import type { Point, Zone } from "../utils/tracking";
 import { ZoneOutline } from "./TrackingOverlay";
 
 interface Props {
   name: string;
   zone: Zone;
   renderView: (editor: ReactNode) => ReactNode;
-  onSave: (zone: Zone) => void;
+  onSave: (zone: Zone) => void | Promise<void>;
   onClose: () => void;
 }
 
@@ -21,6 +21,8 @@ export default function ZoneEditor({ name, zone, renderView, onSave, onClose }: 
   const [draft, setDraft] = useState<Point[]>(zone ?? []);
   const [closed, setClosed] = useState(zone !== null);
   const [hover, setHover] = useState<Point | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
   const drag = useRef<number | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const surface = useRef<HTMLDivElement>(null);
@@ -36,6 +38,19 @@ export default function ZoneEditor({ name, zone, renderView, onSave, onClose }: 
 
   function move(index: number, point: Point) {
     setDraft((points) => points.map((old, i) => i === index ? point : old));
+  }
+
+  async function save(next: Zone) {
+    if (saving) return;
+    setSaving(true);
+    setError("");
+    try {
+      if (JSON.stringify(next) !== JSON.stringify(zone)) await onSave(next);
+      onClose();
+    } catch {
+      setError(next ? "영역을 저장하지 못했습니다. 다시 시도하세요." : "영역을 지우지 못했습니다. 다시 시도하세요.");
+      setSaving(false);
+    }
   }
 
   function pointerDown(event: PointerEvent<HTMLDivElement>) {
@@ -64,6 +79,7 @@ export default function ZoneEditor({ name, zone, renderView, onSave, onClose }: 
     <div
       ref={surface}
       className={`zone-input${closed ? "" : " drawing"}`}
+      inert={saving}
       role="group"
       tabIndex={0}
       aria-label="영역 편집 화면"
@@ -110,23 +126,26 @@ export default function ZoneEditor({ name, zone, renderView, onSave, onClose }: 
   );
 
   return (
-    <dialog ref={dialog} className="modal zone-modal" aria-labelledby={titleId}
-      onCancel={(event) => { event.preventDefault(); onClose(); }}>
+    <dialog ref={dialog} className="modal zone-modal" aria-labelledby={titleId} aria-busy={saving}
+      onCancel={(event) => { event.preventDefault(); if (!saving) onClose(); }}>
       <h2 id={titleId}>{name} — 배회 영역</h2>
       <div className="zone-modal-view">{renderView(editor)}</div>
       <p className="zone-modal-hint" id={hintId}>{hint} · Esc 취소</p>
+      {error && <p className="form-error" role="alert">{error}</p>}
       <div className="modal-actions">
-        {zone && <button className="danger" onClick={() => {
-          if (window.confirm(`${name} 영역을 지울까요?`)) onSave(null);
+        {zone && <button className="danger" disabled={saving} onClick={() => {
+          if (window.confirm(`${name} 영역을 지울까요?`)) void save(null);
         }}>영역 지우기</button>}
-        <button onClick={() => {
+        <button disabled={saving} onClick={() => {
           setDraft([]);
           setClosed(false);
           setHover(null);
           surface.current?.focus();
         }}>새로 그리기</button>
-        <button onClick={onClose}>취소</button>
-        <button className="primary" disabled={!closed || draft.length < 3} onClick={() => onSave(draft)}>저장</button>
+        <button disabled={saving} onClick={onClose}>취소</button>
+        <button className="primary" disabled={saving || !closed || draft.length < 3} onClick={() => void save(draft)}>
+          {saving ? "처리 중…" : "저장"}
+        </button>
       </div>
     </dialog>
   );

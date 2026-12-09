@@ -82,7 +82,6 @@ def test_mask_association_newborn_and_ttl():
     detector.detections = [Detection(bbox, 1., polygon(0, 0))]
     track, = session.update(None, 1)
     assert track.is_new and session.unmatched_tracks == {0} and len(backend.added) == 1
-    session.acknowledge_new_tracks([0])
     detector.detections = [Detection(bbox, 1., polygon(0, 4)), Detection(bbox, 0.71, polygon(12, 18))]
     assert not session.update(None, 2)[0].is_new
     assert not session.unmatched_tracks and backend.added[-1] == (1, bbox)

@@ -1,56 +1,48 @@
-import { useEffect, useRef, useState } from "react";
-import { sameOriginWsUrl } from "../utils/sameOriginWs";
-import type { Track } from "../components/TrackingOverlay";
+import { useEffect, useState } from "react";
+import { sameOriginWsUrl } from "../utils/sameOriginWs.ts";
+import type { LoiteringStatus, Track } from "../utils/tracking";
 
 const RECONNECT_DELAY = 2000;
 const TRACK_FPS_WINDOW_MS = 2000;
 
-export interface NewTrackEvent {
-  type: "new_track";
-  track_id: number;
-  camera_id: string;
-  first_seen: number;
-  thumb_url: string;
-}
-
-export interface TrackerResetEvent {
-  type: "tracker_reset";
-  camera_id: string;
-  reason: string;
-}
-
-export type TrackLifecycleEvent = NewTrackEvent | TrackerResetEvent;
-
-export interface TrackStream {
+interface TracksFrame {
+  type: "tracks";
+  timestamp: number;
+  frame: { w: number; h: number };
   items: Track[];
-  frameW: number;
-  frameH: number;
-  trackFps: number;
+  loitering: LoiteringStatus | null;
 }
 
-export function useTracksWs(
-  streamKey: string,
-  active: boolean,
-  onEvent?: (event: TrackLifecycleEvent) => void,
-): TrackStream {
-  const [items, setItems] = useState<Track[]>([]);
-  const [frame, setFrame] = useState({ w: 0, h: 0 });
+export function parseTracksMessage(data: string): TracksFrame | { type: "tracker_reset" } | null {
+  let message;
+  try {
+    message = JSON.parse(data);
+  } catch {
+    return null;
+  }
+  if (message?.type === "tracker_reset") return { type: "tracker_reset" };
+  if (message?.type !== "tracks" || !Number.isFinite(message.timestamp) || !Array.isArray(message.items)) return null;
+  const status = message.loitering;
+  return {
+    type: "tracks", timestamp: message.timestamp, frame: message.frame ?? { w: 0, h: 0 }, items: message.items,
+    loitering: typeof status?.active === "boolean" && status.dwell && typeof status.dwell === "object"
+      ? status : null,
+  };
+}
+
+export function useTracksWs(streamKey: string, active: boolean) {
+  const [frame, setFrame] = useState<TracksFrame | null>(null);
   const [trackFps, setTrackFps] = useState(0);
-  const arrivalsRef = useRef<number[]>([]);
-  const onEventRef = useRef(onEvent);
 
   useEffect(() => {
-    onEventRef.current = onEvent;
-  }, [onEvent]);
-
-  useEffect(() => {
-    if (!active) {
-      setItems([]);
-      setFrame({ w: 0, h: 0 });
-      arrivalsRef.current = [];
+    let arrivals: number[] = [];
+    function clear() {
+      arrivals = [];
+      setFrame(null);
       setTrackFps(0);
-      return;
     }
+    clear();
+    if (!active) return;
 
     let unmounted = false;
     let reconnectTimer: number | null = null;
@@ -58,8 +50,7 @@ export function useTracksWs(
     const fpsTimer = window.setInterval(() => {
       if (unmounted) return;
       const cutoff = performance.now() - TRACK_FPS_WINDOW_MS;
-      const arrivals = arrivalsRef.current.filter((time) => time >= cutoff);
-      arrivalsRef.current = arrivals;
+      arrivals = arrivals.filter((time) => time >= cutoff);
       setTrackFps(arrivals.length / (TRACK_FPS_WINDOW_MS / 1000));
     }, 1000);
     // 같은 출처의 프록시로 붙는다 — 스킴은 화면 주소를 따른다(https → wss, http → ws).
@@ -70,33 +61,17 @@ export function useTracksWs(
       ws = new WebSocket(wsUrl);
       ws.onmessage = (message: MessageEvent) => {
         if (unmounted || typeof message.data !== "string") return;
-        try {
-          const payload = JSON.parse(message.data) as Record<string, unknown>;
-          if (payload.type === "tracks") {
-            arrivalsRef.current.push(performance.now());
-            setItems((payload.items ?? []) as Track[]);
-            const nextFrame = payload.frame as
-              | { w?: number; h?: number }
-              | undefined;
-            setFrame({ w: nextFrame?.w ?? 0, h: nextFrame?.h ?? 0 });
-            return;
-          }
-          if (payload.type === "new_track") {
-            onEventRef.current?.(payload as unknown as NewTrackEvent);
-            return;
-          }
-          if (payload.type === "tracker_reset") {
-            setItems([]);
-            arrivalsRef.current = [];
-            setTrackFps(0);
-            onEventRef.current?.(payload as unknown as TrackerResetEvent);
-          }
-        } catch {
-          // malformed text payloads are isolated from the reconnect lifecycle.
+        const payload = parseTracksMessage(message.data);
+        if (payload?.type === "tracks") {
+          arrivals.push(performance.now());
+          setFrame(payload);
+        } else if (payload?.type === "tracker_reset") {
+          clear();
         }
       };
       ws.onclose = () => {
         if (!unmounted) {
+          clear();
           reconnectTimer = window.setTimeout(connect, RECONNECT_DELAY);
         }
       };
@@ -108,11 +83,12 @@ export function useTracksWs(
       unmounted = true;
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       window.clearInterval(fpsTimer);
-      arrivalsRef.current = [];
-      setTrackFps(0);
       ws?.close();
     };
   }, [active, streamKey]);
 
-  return { items, frameW: frame.w, frameH: frame.h, trackFps };
+  function clearLoitering() {
+    setFrame((current) => current?.loitering ? { ...current, loitering: null } : current);
+  }
+  return { frame: active ? frame : null, trackFps, clearLoitering };
 }

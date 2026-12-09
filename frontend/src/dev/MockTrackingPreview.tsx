@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import CameraFormModal from "../components/CameraFormModal";
 import { CameraTile, GridLayout } from "../components/CameraGrid";
-import type { Track } from "../components/TrackingOverlay";
+import type { Point, Track, Zone } from "../utils/tracking";
 import { CameraDashboard, type Cam, type CameraRow } from "../pages/CamerasPage";
-import { emptyLoitering, maskCoverage, stepLoitering, type Point, type Zone } from "../utils/loitering";
+import { emptyLoitering, LOITER_SECONDS, maskCoverage, stepLoitering } from "../utils/loitering";
 
 interface Scene {
   name: string;
@@ -130,9 +130,14 @@ function MockCell({ cam, origin }: { cam: CameraRow; origin: number }) {
     return () => window.clearInterval(timer);
   }, [scene, cam.enabled, origin, zone]);
 
+  const { now, enteredAt, refId, startedAt } = frame.loitering;
   return (
     <CameraTile name={cam.name} tracks={cam.enabled ? frame.tracks : []} frameW={1} frameH={1}
-      zone={zone} onZoneChange={setZone} loitering={frame.loitering}
+      zone={zone} onZoneChange={setZone} timestamp={now} loiterSeconds={LOITER_SECONDS}
+      loitering={zone ? {
+        active: startedAt !== null, started_at: startedAt, track_id: startedAt !== null ? refId : null,
+        dwell: Object.fromEntries(Array.from(enteredAt, ([id, since]) => [id, now - since])),
+      } : null}
       picture={scene ? <MockPicture scene={scene} cam={cam} tracks={frame.tracks} />
         : <span className="grid-cell-nosignal">신호 없음</span>} />
   );

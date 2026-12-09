@@ -32,11 +32,6 @@ class Base(DeclarativeBase):
     pass
 
 
-def init_db() -> None:
-    """모든 테이블 생성 (없는 경우에만)"""
-    Base.metadata.create_all(bind=engine)
-
-
 def get_db():
     """FastAPI Depends용 DB 세션 제너레이터"""
     db = SessionLocal()

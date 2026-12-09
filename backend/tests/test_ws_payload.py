@@ -37,6 +37,7 @@ def test_tracks_payload_preserves_frame_seam_and_exact_track_fields():
     assert payload == {
         "type": "tracks",
         "timestamp": 5.5,
+        "loitering": None,
         "frame": {"w": 640, "h": 360},
         "items": [
             {
@@ -90,13 +91,6 @@ def test_camera_websocket_sends_events_and_tracks_on_the_same_connection(monkeyp
             if self.event_calls == 1:
                 return [
                     {
-                        "type": "new_track",
-                        "track_id": 7,
-                        "camera_id": source_id,
-                        "first_seen": 5.5,
-                        "thumb_url": "/api/tracks/7/thumb?camera_id=cam-a",
-                    },
-                    {
                         "type": "tracker_reset",
                         "camera_id": source_id,
                         "reason": "worker_respawn",
@@ -116,10 +110,8 @@ def test_camera_websocket_sends_events_and_tracks_on_the_same_connection(monkeyp
     with TestClient(app).websocket_connect("/api/ipcams/demo/ws") as websocket:
         first = websocket.receive_json()
         second = websocket.receive_json()
-        third = websocket.receive_json()
 
-    assert [first["type"], second["type"], third["type"]] == [
-        "new_track",
+    assert [first["type"], second["type"]] == [
         "tracker_reset",
         "tracks",
     ]

@@ -1,4 +1,5 @@
 import logging
+import math
 import os
 import sys
 from pathlib import Path
@@ -40,7 +41,7 @@ MEDIAMTX_BACKEND_PASS: str = os.getenv("MEDIAMTX_BACKEND_PASS", "")
 # 주입된다. 미설정이면 mediamtx 가 컨테이너 내부 주소만 광고 → 외부에서 영상 안 나옴.
 MEDIAMTX_WEBRTC_HOST: str = os.getenv("MEDIAMTX_WEBRTC_HOST", "")
 
-# ── tracker (SAM3 video, 별도 프로세스) ──
+# ── tracker (SAMURAI, 별도 프로세스) ──
 
 
 def _env_int(name: str, default: int, *, minimum: int, maximum: int) -> tuple[int, str | None]:
@@ -59,7 +60,7 @@ def _env_int(name: str, default: int, *, minimum: int, maximum: int) -> tuple[in
     return clamped, warning
 
 
-def _env_float(name: str, default: float, *, minimum: float, maximum: float) -> tuple[float, str | None]:
+def _env_float(name: str, default: float, *, minimum: float, maximum: float = math.inf) -> tuple[float, str | None]:
     """실수 env를 import-safe하게 파싱하고 허용 범위로 제한한다 (_env_int 와 같은 꼴)."""
     raw = os.getenv(name)
     if raw is None or raw == "":
@@ -68,6 +69,8 @@ def _env_float(name: str, default: float, *, minimum: float, maximum: float) -> 
         parsed = float(raw)
     except ValueError:
         return default, f"{name}={raw!r} 가 숫자가 아니라 기본값 {default} 로 폴백"
+    if not math.isfinite(parsed):
+        return default, f"{name}={raw!r} 가 유한한 수가 아니라 기본값 {default} 로 폴백"
     clamped = max(minimum, min(maximum, parsed))
     warning = None
     if clamped != parsed:
@@ -87,11 +90,7 @@ def _env_bool(name: str, default: bool) -> tuple[bool, str | None]:
     return default, f"{name}={raw!r} 가 bool 이 아니라 기본값 {default} 로 폴백"
 
 
-TRACKER_DEFAULT: str = os.getenv("TRACKER_DEFAULT") or "sam3"
-TRACKER_CONCEPT_PROMPT: str = os.getenv("TRACKER_CONCEPT_PROMPT") or "person"
-# facebook/sam3.1은 native multiplex .pt만 제공하며 Transformers 가중치가 없다.
-# Sam3VideoModel/Sam3VideoProcessor 경로의 공식 저장소는 facebook/sam3이다.
-TRACKER_CHECKPOINT: str = os.getenv("TRACKER_CHECKPOINT") or "facebook/sam3"
+TRACKER_DEFAULT = "samurai"
 TRACKER_DEVICE: str = os.getenv("TRACKER_DEVICE") or ""
 TRACK_CONFIRM_FRAMES, _track_confirm_warn = _env_int(
     "TRACK_CONFIRM_FRAMES", 3, minimum=1, maximum=30
@@ -105,23 +104,17 @@ TRACKER_FP16, _tracker_fp16_warn = _env_bool("TRACKER_FP16", True)
 TRACKER_MEMORY_BANK_SIZE, _tracker_memory_warn = _env_int(
     "TRACKER_MEMORY_BANK_SIZE", 7, minimum=1, maximum=64
 )
-TRACKER_RECONDITION_EVERY_NTH_FRAME, _tracker_recondition_warn = _env_int(
-    "TRACKER_RECONDITION_EVERY_NTH_FRAME", 16, minimum=0, maximum=10_000
-)
 TRACKER_MAX_VISION_FEATURES_CACHE_SIZE, _tracker_cache_warn = _env_int(
     "TRACKER_MAX_VISION_FEATURES_CACHE_SIZE", 1, minimum=1, maximum=16
 )
 TRACKER_PENDING_SOURCES_MAX, _tracker_pending_warn = _env_int(
     "TRACKER_PENDING_SOURCES_MAX", 64, minimum=1, maximum=64
 )
-# YOLO 추적기(yolo-botsort · yolo-bytetrack)의 검출 신뢰도 — 숫자가 아니면 기본값으로 (전에는 float() 가 바로 터졌다)
+# SAMURAI가 쓰는 YOLO 사람 감지기의 신뢰도 기준.
 DETECTOR_CONF, _detector_conf_warn = _env_float("DETECTOR_CONF", 0.5, minimum=0.0, maximum=1.0)
-# 갤러리는 process-local 상태이므로 기본 저장소는 임시 디렉토리다. 운영자가
-# 명시한 디스크를 쓰고 싶을 때만 TRACK_GALLERY_DIR로 바꾼다.
-TRACK_GALLERY_DIR: str = os.getenv("TRACK_GALLERY_DIR") or ""
-TRACK_GALLERY_MAX_ITEMS, _track_gallery_max_warn = _env_int(
-    "TRACK_GALLERY_MAX_ITEMS", 500, minimum=1, maximum=10_000
-)
+LOITER_SECONDS, _loiter_seconds_warn = _env_float("LOITER_SECONDS", 10.0, minimum=0.0)
+LOITER_INSIDE_RATIO, _loiter_ratio_warn = _env_float("LOITER_INSIDE_RATIO", 0.95, minimum=0.0, maximum=1.0)
+LOITER_EXIT_GRACE_SEC, _loiter_grace_warn = _env_float("LOITER_EXIT_GRACE_SEC", 2.0, minimum=0.0)
 
 
 # cadence autotune 내부 정책. 더 이상 .env 수동 knob가 아니다. INFERENCE_INTERVAL은
@@ -165,6 +158,10 @@ def setup_logging() -> logging.Logger:
 
 logger = setup_logging()
 
+_configured_tracker = os.getenv("TRACKER_DEFAULT")
+if _configured_tracker and _configured_tracker != TRACKER_DEFAULT:
+    logger.warning("TRACKER_DEFAULT=%r 설정을 samurai로 대체합니다", _configured_tracker)
+
 if _raw_max_ipcams != MAX_IPCAMS:
     logger.warning("MAX_IPCAMS=%d → %d 로 보정됨 (허용 범위: 1~64)", _raw_max_ipcams, MAX_IPCAMS)
 for _w in (
@@ -172,11 +169,12 @@ for _w in (
     _tracker_size_warn,
     _tracker_fp16_warn,
     _tracker_memory_warn,
-    _tracker_recondition_warn,
     _tracker_cache_warn,
     _tracker_pending_warn,
     _detector_conf_warn,
-    _track_gallery_max_warn,
+    _loiter_seconds_warn,
+    _loiter_ratio_warn,
+    _loiter_grace_warn,
 ):
     if _w:
         logger.warning("%s", _w)

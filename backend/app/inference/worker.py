@@ -8,12 +8,15 @@ phase4 WebSocket contract migration; no production path performs stateless batch
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 import numpy as np
 
 from app import config
 from app.tracking.base import Track
+
+if TYPE_CHECKING:
+    from app.loitering import LoiteringStatus
 
 
 @dataclass
@@ -36,6 +39,8 @@ class FrameRequest:
     model_names: Optional[list[str]] = None
     request_id: int = 0
     imgsz: int = config.TRACKER_INPUT_SIZE
+    zone_revision: int = 0
+    zone_points: tuple[tuple[float, float], ...] | None = None
 
 
 @dataclass
@@ -55,7 +60,8 @@ class InferenceResult:
     device: str = ""
     tracker_generation: int = 0
     tracks: list[Track] = field(default_factory=list)
-    new_track_crops: dict[int, np.ndarray] = field(default_factory=dict)
+    zone_revision: int = 0
+    loitering: LoiteringStatus | None = None
 
 
 def _merge_partial_results(
@@ -71,11 +77,6 @@ def _merge_partial_results(
         timestamp=request.timestamp,
         detections=[item for partial in partials for item in partial.detections],
         tracks=[item for partial in partials for item in partial.tracks],
-        new_track_crops={
-            track_id: crop
-            for partial in partials
-            for track_id, crop in partial.new_track_crops.items()
-        },
         frame_w=int(frame_w),
         frame_h=int(frame_h),
         infer_ms=sum(item.infer_ms for item in partials),

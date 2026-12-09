@@ -2,7 +2,7 @@ import os
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, Integer, String
+from sqlalchemy import JSON, DateTime, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -41,3 +41,4 @@ class IpCam(Base):
     # 화면이 받은 버전과 다르면 다른 사람이 먼저 수정한 것이라 저장을 거부한다(409).
     # 동기화의 재등록·코덱 저장은 사용자가 바꾼 내용이 아니라 올리지 않는다.
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    zone_points: Mapped[list[list[float]] | None] = mapped_column(JSON(none_as_null=True))

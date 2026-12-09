@@ -1,9 +1,8 @@
-"""Track gallery and global tracker control REST API."""
+"""Global tracker control REST API."""
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from app.streaming.manager import manager as stream_manager
@@ -17,22 +16,6 @@ class TrackerUpdate(BaseModel):
 
 
 tracks_router = APIRouter(tags=["tracks"])
-
-
-@tracks_router.get("/api/tracks")
-def list_tracks() -> dict[str, object]:
-    return stream_manager.get_tracks()
-
-
-@tracks_router.get("/api/tracks/{track_id}/thumb")
-def get_track_thumbnail(
-    track_id: int,
-    camera_id: str | None = Query(default=None),
-):
-    path = stream_manager.get_track_thumbnail(track_id, camera_id)
-    if path is None or not path.is_file():
-        raise HTTPException(status_code=404, detail="track thumbnail not found")
-    return FileResponse(path, media_type="image/jpeg")
 
 
 @tracks_router.post("/api/tracks/reset")

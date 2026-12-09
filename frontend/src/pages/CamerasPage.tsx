@@ -44,6 +44,7 @@ export default function CamerasPage() {
   const [trackFps, setTrackFps] = useState<Record<string, number>>({});
   // 등록 cap — 백엔드 /api/config(MAX_IPCAMS env)에서 받음. 프론트 하드코딩 제거(P2-1).
   const [maxIpcams, setMaxIpcams] = useState(MAX_IPCAMS_FALLBACK);
+  const [loiterSeconds, setLoiterSeconds] = useState<number | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [editCam, setEditCam] = useState<Cam | null>(null);
   const [error, setError] = useState("");
@@ -73,12 +74,13 @@ export default function CamerasPage() {
     fetchCams();
   }, [fetchCams]);
 
-  // 등록 cap 을 백엔드에서 1회 로딩 (없으면 fallback 유지).
+  // 카메라 등록 한도와 화면에 표시할 배회 기준 시간을 함께 읽는다.
   useEffect(() => {
     fetch(`/api/config`)
       .then((r) => (r.ok ? r.json() : null))
       .then((cfg) => {
         if (cfg?.max_ipcams) setMaxIpcams(cfg.max_ipcams);
+        if (Number.isFinite(cfg?.loiter_seconds) && cfg.loiter_seconds >= 0) setLoiterSeconds(cfg.loiter_seconds);
       })
       .catch(() => {});
   }, []);
@@ -288,7 +290,7 @@ export default function CamerasPage() {
         }}
       >
         <CameraGrid cams={cams} onFps={handleFps} onTrackFps={handleTrackFps}
-          inferenceActive={enabled} epochs={playerEpoch} />
+          inferenceActive={enabled} epochs={playerEpoch} loiterSeconds={loiterSeconds} />
       </CameraDashboard>
       <CameraFormModal open={formOpen} editCam={editCam} onClose={() => setFormOpen(false)} onSave={handleSave} />
     </>

@@ -4,11 +4,12 @@ from types import SimpleNamespace
 
 import numpy as np
 
+from app.inference import InferenceResult
 from app.streaming.manager import StreamManager
 
 
 class FakeWorker:
-    def __init__(self, *, alive: bool, model: str = "sam3") -> None:
+    def __init__(self, *, alive: bool, model: str = "samurai") -> None:
         self.alive = alive
         self.model = model
         self.starts = 0
@@ -114,7 +115,7 @@ def test_tracker_switch_emits_reset_and_same_tracker_is_a_noop():
     manager._worker = worker
     manager._captures = {"cam-a": SimpleNamespace(is_running=True)}
 
-    manager.set_inference_model("sam3")
+    manager.set_inference_model("samurai")
     assert manager.drain_tracker_events("cam-a") == []
 
     manager.set_inference_model("future-implemented-tracker")
@@ -151,9 +152,9 @@ def test_reset_discards_queued_events_from_the_previous_id_generation():
     manager._captures = {"cam-a": SimpleNamespace(is_running=True)}
     manager._tracker_events["cam-a"] = [
         {
-            "type": "new_track",
+            "type": "tracker_reset",
             "camera_id": "cam-a",
-            "track_id": 7,
+            "reason": "resolution_changed",
         }
     ]
 
@@ -179,3 +180,15 @@ def test_remove_capture_releases_the_child_tracker_session():
     manager.remove_capture("cam-a")
 
     assert worker.removed_sources == ["cam-a"]
+
+
+def test_manager_discards_results_from_the_previous_camera_session():
+    manager = StreamManager()
+    manager._captures = {"cam-a": object()}
+    stale = InferenceResult("cam-a", 2.0, tracker_generation=0)
+    assert manager._worker.remove_source("cam-a")
+    current = InferenceResult("cam-a", 1.0, tracker_generation=1)
+
+    manager._record_results([current, stale])
+
+    assert manager.get_source_latest_tracks("cam-a") is current

@@ -63,8 +63,7 @@ def test_main_app_mounts_streaming_inference_and_tracks_routes() -> None:
     assert "/api/ipcams/{stream_key}/inference" in paths
     assert "/internal/mediamtx/hook" in paths
     assert "/api/inference/config" in paths
-    assert "/api/tracks" in paths
-    assert "/api/tracks/{track_id}/thumb" in paths
+    assert "/api/ipcams/{id}/zone" in paths
     assert "/api/tracks/reset" in paths
     assert "/api/tracker" in paths
     assert "/api/health" in paths
@@ -76,6 +75,12 @@ def test_main_app_has_no_stats_route() -> None:
     assert "/api/ipcams/{stream_key}/stats" not in {route.path for route in main.app.routes}
 
 
+def test_dashboard_config_includes_loitering_seconds(monkeypatch) -> None:
+    monkeypatch.setattr(main.config, "LOITER_SECONDS", 4.5)
+    response = TestClient(main.app).get("/api/config")
+    assert response.json() == {"max_ipcams": main.config.MAX_IPCAMS, "loiter_seconds": 4.5}
+
+
 def test_lifespan_runs_tracker_manager_and_sync_loop() -> None:
     """기동 때 추적 매니저와 동기화 루프를 켜고, 종료 때 루프를 깨우고 추적을 정리한다."""
     sync_started = threading.Event()
@@ -85,12 +90,12 @@ def test_lifespan_runs_tracker_manager_and_sync_loop() -> None:
         seen["stop"] = stop
         sync_started.set()
 
-    with patch("app.main.init_db") as init_db, \
+    with patch("app.main.restore_zones") as restore_zones, \
          patch("app.main.stream_manager") as manager, \
          patch("app.main.run_sync_loop", side_effect=fake_sync_loop):
         with TestClient(main.app):
             assert sync_started.wait(timeout=2)
-            init_db.assert_called_once_with()
+            restore_zones.assert_called_once_with()
             manager.startup.assert_called_once_with()
             manager.shutdown.assert_not_called()
             assert not seen["stop"].is_set()
@@ -160,6 +165,7 @@ def test_tracking_ws_sends_a_new_result_once_as_json(cam_db, sm) -> None:
     assert json.loads(send_text.await_args.args[0]) == {
         "type": "tracks",
         "timestamp": 12.5,
+        "loitering": None,
         "frame": {"w": 640, "h": 360},
         "items": [
             {

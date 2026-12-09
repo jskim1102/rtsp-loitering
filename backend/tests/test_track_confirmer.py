@@ -27,14 +27,11 @@ def test_confirmation_requires_consecutive_observations():
     assert confirmed[0].is_new is True
 
 
-def test_new_track_retries_until_acknowledged():
+def test_only_the_first_confirmed_observation_is_new():
     confirmer = TrackConfirmer(confirm_frames=1, ttl_frames=20, on_expire=lambda _: None)
 
     assert confirmer.observe(1, [_raw()])[0].is_new is True
-    assert confirmer.observe(2, [_raw()])[0].is_new is True
-    confirmer.acknowledge_new_tracks([7, 99])
-
-    assert confirmer.observe(3, [_raw()])[0].is_new is False
+    assert confirmer.observe(2, [_raw()])[0].is_new is False
 
 
 def test_expiry_calls_back_and_allows_the_same_id_to_be_new_again():
@@ -46,7 +43,6 @@ def test_expiry_calls_back_and_allows_the_same_id_to_be_new_again():
     )
 
     confirmer.observe(1, [_raw()])
-    confirmer.acknowledge_new_tracks([7])
     assert confirmer.observe(2, []) == []
     assert confirmer.observe(3, []) == []
     assert confirmer.observe(4, []) == []
@@ -66,7 +62,6 @@ def test_reappearance_before_ttl_preserves_confirmation_without_expiry():
 
     assert confirmer.observe(1, [_raw()]) == []
     assert confirmer.observe(2, [_raw()])[0].is_new is True
-    confirmer.acknowledge_new_tracks([7])
     assert confirmer.observe(3, []) == []
     retained = confirmer.observe(4, [_raw()])
 
@@ -74,11 +69,10 @@ def test_reappearance_before_ttl_preserves_confirmation_without_expiry():
     assert retained[0].is_new is False
 
 
-def test_reset_clears_confirmation_and_announcement_state():
+def test_reset_clears_confirmation_state():
     confirmer = TrackConfirmer(confirm_frames=2, ttl_frames=20, on_expire=lambda _: None)
     confirmer.observe(1, [_raw()])
     confirmer.observe(2, [_raw()])
-    confirmer.acknowledge_new_tracks([7])
 
     confirmer.reset()
 

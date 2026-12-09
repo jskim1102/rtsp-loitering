@@ -18,6 +18,7 @@ from typing import Any, Callable
 
 from app import config
 from app.inference.worker import FrameRequest, InferenceResult
+from app.loitering import LoiteringDetector
 from app.tracking.base import TrackerAdapter, TrackerSession
 from app.tracking.registry import available_trackers, create_tracker
 
@@ -57,13 +58,6 @@ class _SourceGeneration:
 
 
 @dataclass(frozen=True, slots=True)
-class _TrackAcknowledgement:
-    source_id: str
-    generation: int
-    track_ids: tuple[int, ...]
-
-
-@dataclass(frozen=True, slots=True)
 class _FrameEnvelope:
     request: FrameRequest
     generation: int
@@ -98,6 +92,7 @@ class _SessionRouter:
         self.sessions: dict[str, TrackerSession] = {}
         self.resolutions: dict[str, tuple[int, int]] = {}
         self.generations: dict[str, int] = {}
+        self.loitering: dict[str, tuple[int, LoiteringDetector]] = {}
 
     def _advance_generation(self, camera_id: str, generation: int) -> None:
         current = self.generations.get(camera_id, 0)
@@ -108,6 +103,7 @@ class _SessionRouter:
         if generation == current:
             return
         session = self.sessions.pop(camera_id, None)
+        self.loitering.pop(camera_id, None)
         self.resolutions.pop(camera_id, None)
         self.generations[camera_id] = generation
         if session is not None:
@@ -130,18 +126,15 @@ class _SessionRouter:
             self.resolutions[request.source_id] = received
             self.generations[request.source_id] = generation
         tracks = session.update(request.frame, request.timestamp)
-        new_track_crops: dict[int, Any] = {}
-        for track in tracks:
-            if not track.is_new:
-                continue
-            x1, y1, x2, y2 = track.bbox
-            x1 = max(0, min(int(frame_w), int(x1)))
-            y1 = max(0, min(int(frame_h), int(y1)))
-            x2 = max(0, min(int(frame_w), int(x2)))
-            y2 = max(0, min(int(frame_h), int(y2)))
-            if x2 <= x1 or y2 <= y1:
-                continue
-            new_track_crops[track.track_id] = request.frame[y1:y2, x1:x2].copy()
+        loitering = None
+        if request.zone_points is None:
+            self.loitering.pop(request.source_id, None)
+        else:
+            state = self.loitering.get(request.source_id)
+            if state is None or state[0] != request.zone_revision:
+                state = (request.zone_revision, LoiteringDetector(request.zone_points, frame_w, frame_h))
+                self.loitering[request.source_id] = state
+            loitering = state[1].update(request.timestamp, tracks)
         return InferenceResult(
             source_id=request.source_id,
             timestamp=request.timestamp,
@@ -154,31 +147,16 @@ class _SessionRouter:
             device=str(getattr(self.adapter, "device", "")),
             tracker_generation=generation,
             tracks=tracks,
-            new_track_crops=new_track_crops,
+            zone_revision=request.zone_revision,
+            loitering=loitering,
         )
 
     def remove_source(self, camera_id: str, generation: int) -> None:
         """Close state from generations older than the parent's new fence."""
         self._advance_generation(camera_id, generation)
 
-    def acknowledge_tracks(
-        self,
-        camera_id: str,
-        track_ids: list[int],
-        *,
-        generation: int,
-    ) -> bool:
-        """Acknowledge only the session generation that produced the crop."""
-        if self.generations.get(camera_id, 0) != generation:
-            return False
-        session = self.sessions.get(camera_id)
-        acknowledge = getattr(session, "acknowledge_new_tracks", None)
-        if session is None or not callable(acknowledge):
-            return False
-        acknowledge([int(track_id) for track_id in track_ids])
-        return True
-
     def reset(self) -> None:
+        self.loitering.clear()
         for session in self.sessions.values():
             try:
                 session.reset()
@@ -194,6 +172,7 @@ class _SessionRouter:
         self.sessions.clear()
         self.resolutions.clear()
         self.generations.clear()
+        self.loitering.clear()
 
 
 def _build_adapter(
@@ -268,18 +247,6 @@ def _tracker_worker_main(
                             "Tracker source teardown failed: camera=%s",
                             control.source_id,
                         )
-                elif isinstance(control, _TrackAcknowledgement):
-                    try:
-                        router.acknowledge_tracks(
-                            control.source_id,
-                            list(control.track_ids),
-                            generation=control.generation,
-                        )
-                    except Exception:
-                        worker_logger.exception(
-                            "Tracker gallery acknowledgement failed: camera=%s",
-                            control.source_id,
-                        )
             try:
                 item = in_q.get(timeout=0.1)
             except queue.Empty:
@@ -344,12 +311,10 @@ class TrackerRunner:
             raise ValueError(f"unregistered tracker: {self.model_name}")
         self.device = device or config.TRACKER_DEVICE or None
         self._adapter_config = {
-            "checkpoint": config.TRACKER_CHECKPOINT,
             "device": self.device or "",
             "input_size": config.TRACKER_INPUT_SIZE,
             "fp16": config.TRACKER_FP16,
             "memory_bank_size": config.TRACKER_MEMORY_BANK_SIZE,
-            "recondition_every_nth_frame": config.TRACKER_RECONDITION_EVERY_NTH_FRAME,
             "max_vision_features_cache_size": config.TRACKER_MAX_VISION_FEATURES_CACHE_SIZE,
         }
         self._adapter_config.update(adapter_config or {})
@@ -365,6 +330,7 @@ class TrackerRunner:
         self._ready_results: deque[InferenceResult] = deque()
         self._source_shapes: dict[str, tuple[int, int]] = {}
         self._source_generations: dict[str, int] = {}
+        self._zones: dict[str, tuple[int, tuple[tuple[float, float], ...]]] = {}
         self._generation_epoch = 0
         self._resolution_changes: set[str] = set()
         self._next_request_id = 1
@@ -506,11 +472,24 @@ class TrackerRunner:
     def _current_generation_locked(self, source_id: str) -> int:
         return self._source_generations.get(source_id, self._generation_epoch)
 
-    def is_current_generation(self, source_id: str, generation: int) -> bool:
-        """Return whether a result belongs to the live source/process generation."""
+    def set_zone(self, source_id: str, points) -> None:
+        with self._lock:
+            self._ready_results = deque(result for result in self._ready_results if result.source_id != source_id)
+            if points is None:
+                self._zones.pop(source_id, None)
+            else:
+                # Every previously submitted frame has a smaller request ID, even on identical PUTs.
+                self._zones[source_id] = (self._next_request_id, tuple((x, y) for x, y in points))
+
+    def is_current_generation(self, source_id: str, generation: int, zone_revision: int = 0) -> bool:
+        """Return whether a result belongs to the current tracker session and zone."""
         with self._lifecycle_lock:
             with self._lock:
-                return int(generation) == self._current_generation_locked(source_id)
+                current_zone, _ = self._zones.get(source_id, (0, None))
+                return (
+                    int(generation) == self._current_generation_locked(source_id)
+                    and zone_revision == current_zone
+                )
 
     def submit(self, request: FrameRequest) -> bool:
         frame_h, frame_w = request.frame.shape[:2]
@@ -549,12 +528,15 @@ class TrackerRunner:
                     self._source_generations.setdefault(request.source_id, generation)
                 request_id = self._next_request_id
                 self._next_request_id += 1
+                zone_revision, zone_points = self._zones.get(request.source_id, (0, None))
                 pending = _FrameEnvelope(
                     request=replace(
                         request,
                         request_id=request_id,
                         imgsz=int(self._adapter_config["input_size"]),
                         model_names=[self.model_name],
+                        zone_revision=zone_revision,
+                        zone_points=zone_points,
                     ),
                     generation=generation,
                 )
@@ -583,6 +565,7 @@ class TrackerRunner:
                     return False
                 self._source_generations[source_id] = generation
                 self._source_shapes.pop(source_id, None)
+                self._zones.pop(source_id, None)
                 self._pending.pop(source_id, None)
                 self._ready_results = deque(
                     result
@@ -591,36 +574,6 @@ class TrackerRunner:
                 )
                 self._resolution_changes.discard(source_id)
                 return True
-
-    def acknowledge_tracks(
-        self,
-        source_id: str,
-        track_ids: list[int],
-        *,
-        generation: int,
-    ) -> bool:
-        """Tell the matching child session that gallery persistence succeeded."""
-        normalized = tuple(sorted({int(track_id) for track_id in track_ids}))
-        if not normalized:
-            return True
-        with self._lifecycle_lock:
-            with self._lock:
-                current_generation = self._current_generation_locked(source_id)
-                if generation != current_generation or self._control_q is None:
-                    return False
-                try:
-                    self._control_q.put_nowait(
-                        _TrackAcknowledgement(
-                            source_id=source_id,
-                            generation=generation,
-                            track_ids=normalized,
-                        )
-                    )
-                    return True
-                except (queue.Full, OSError, ValueError) as exc:
-                    self._last_error = f"tracker gallery acknowledgement failed: {exc}"
-                    logger.error("%s", self._last_error)
-                    return False
 
     def flush_pending(self) -> int:
         moved = 0
@@ -680,11 +633,7 @@ class TrackerRunner:
                     continue
                 if isinstance(item, _WorkerResult):
                     result = item.result
-                    with self._lock:
-                        current_generation = self._current_generation_locked(
-                            result.source_id
-                        )
-                    if item.generation != current_generation:
+                    if not self.is_current_generation(result.source_id, item.generation, result.zone_revision):
                         continue
                 else:
                     # Compatibility for injected tests/legacy queue contents. New

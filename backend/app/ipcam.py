@@ -451,7 +451,7 @@ async def ipcam_ws(websocket: WebSocket, stream_key: str) -> None:
     """Track 좌표와 lifecycle event JSON WebSocket (JPEG/binary 없음).
 
     영상은 mediamtx WHEP 가 담당. 이 WS 는 backend 가 rtsp_url 을 별도 저 fps 캡처 →
-    tracker 워커 → 최신 tracks 와 new/reset 이벤트를 JSON text 로 송출한다.
+    tracker 워커 → 최신 tracks 와 tracker_reset 이벤트를 JSON text 로 송출한다.
     """
     from app.database import SessionLocal
 
@@ -490,15 +490,15 @@ async def ipcam_ws(websocket: WebSocket, stream_key: str) -> None:
         return
 
     try:
-        prev_track_ts: float = 0.0
+        previous_frame = None
         while True:
             for event in stream_manager.drain_tracker_events(sid):
                 await websocket.send_json(event)
             # tracker 결과 갱신 시에만 tracks JSON 송출 — binary 없음(영상=WHEP).
             result = stream_manager.get_source_latest_tracks(sid)
-            if result and result.timestamp != prev_track_ts:
+            if result and (result.timestamp, result.zone_revision) != previous_frame:
                 await websocket.send_text(tracks_to_json(result))
-                prev_track_ts = result.timestamp
+                previous_frame = (result.timestamp, result.zone_revision)
             # 클라이언트 close 능동 감지 — receive 를 CAPTURE_INTERVAL 타임아웃으로 폴링한다.
             # 추론 OFF/idle 이면 위 send 가 없어 send 기반 disconnect 감지가 안 되므로(좌표
             # 전용 WS), receive 로 끊김을 잡아야 finally 의 stop_capture 가 보장돼 RTSP 캡처

@@ -1,4 +1,4 @@
-# rtsp-loitering backend deps — rtsp-streaming base + stateful SAM3 tracker process.
+# rtsp-loitering backend deps — rtsp-streaming base + SAMURAI tracker process.
 # 버전은 .sources/ai-monitoring(streaming) + .sources/deepeye-lite(detection) 정본에서 가져옴; alembic/pytest 는 net-new(미고정).
 fastapi==0.135.2
 uvicorn==0.42.0
@@ -13,7 +13,7 @@ pytest
 # Linux x86_64 에서 CUDA cu12 런타임 휠을 함께 끌어옴(GPU 자동사용, 미존재 시 CPU 폴백).
 # opencv 는 headless(서버/컨테이너 X11 비의존). multipart=custom .pt 업로드, websockets=detection WS.
 ultralytics==8.4.41
-# Ultralytics BoT-SORT/ByteTrack linear-assignment runtime (AutoUpdate otherwise).
+# SAMURAI의 KalmanFilterXYAH를 import할 때 ultralytics.trackers가 lap을 로드한다.
 lap==0.5.13
 torch==2.7.1
 torchvision==0.22.1
@@ -22,10 +22,5 @@ numpy==2.4.4
 python-multipart==0.0.27
 websockets==16.0
 
-# SAM3 streaming API. facebook/sam3 is gated and downloaded at runtime with HF_TOKEN;
-# model weights are intentionally not bundled in this module.
+# SAMURAI loads the public SAM2.1 video model at runtime.
 transformers==5.10.2
-
-# MOTIP inference (vendored model and per-camera runtime).
-accelerate==1.10.1
-einops==0.8.1

@@ -13,7 +13,7 @@ def test_runner_status_declares_single_item_batches_only():
 
     status = runner.get_pool_status()
 
-    assert status["models"] == ["sam3"]
+    assert status["models"] == ["samurai"]
     assert status["batch_max"] == 1
     assert status["batch_timeout_ms"] == 0.0
 
@@ -21,6 +21,6 @@ def test_runner_status_declares_single_item_batches_only():
 def test_per_source_model_configuration_is_a_noop():
     runner = TrackerRunner()
 
-    runner.configure_models({"sam3", "another-camera-model"})
+    runner.configure_models({"samurai", "another-camera-model"})
 
-    assert runner.get_pool_status()["models"] == ["sam3"]
+    assert runner.get_pool_status()["models"] == ["samurai"]

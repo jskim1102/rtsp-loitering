@@ -1,7 +1,7 @@
 """Docker 배포 계약 — 다른 PC(Linux·macOS·Windows)에서 clone 해 그대로 띄울 때 깨지지 않게.
 
 스트리밍 쪽 검사는 정본 rtsp-streaming 의 같은 이름 테스트와 같다 (모듈 이름만 다르다).
-GPU overlay · 가중치 볼륨(YOLO · SAM3) 검사는 이 모듈에만 있다 — PyYAML 로 읽는다
+GPU overlay · 가중치 볼륨(YOLO · SAM2.1) 검사는 이 모듈에만 있다 — PyYAML 로 읽는다
 (requirements.txt 에 직접 적지 않았다 — 핀한 ultralytics 가 필수 의존으로 설치한다).
 나머지는 정본처럼 docker-compose.yml 의 서비스 블록을 들여쓰기로 잘라 글자로 본다.
 """
@@ -50,8 +50,9 @@ def test_compose_builds_backend_and_frontend_on_this_pc() -> None:
 
 
 def test_backend_weights_directories_use_persistent_volumes() -> None:
-    """YOLO 가중치와 gated SAM3 checkpoint 캐시는 이미지에 넣지 않고 볼륨에 둔다 — 컨테이너를 다시 만들어도 다시 받지 않는다."""
+    """YOLO 가중치와 SAM2.1 checkpoint 캐시는 이미지에 넣지 않고 볼륨에 둔다 — 컨테이너를 다시 만들어도 다시 받지 않는다."""
     backend = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]["backend"]
+    assert backend["environment"]["TRACKER_DEFAULT"] == "${TRACKER_DEFAULT:-samurai}"
     assert backend["environment"]["YOLO_WEIGHTS_DIR"] == "/app/models"
     assert "yolo_weights:/app/models" in backend["volumes"]
     assert "hf_weights:/root/.cache/huggingface" in backend["volumes"]

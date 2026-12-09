@@ -13,6 +13,12 @@ from app.tracking import detector as detector_module
 from app.tracking.detector import YoloSegDetector
 
 
+def test_ultralytics_autoinstall_is_disabled_before_import():
+    from ultralytics.utils import AUTOINSTALL
+
+    assert AUTOINSTALL is False
+
+
 class _Tensor:
     def __init__(self, value) -> None:
         self._value = np.asarray(value)

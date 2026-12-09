@@ -1,4 +1,4 @@
-"""Tracker-independent confirmation, announcement, and expiry bookkeeping."""
+"""Track confirmation and expiry bookkeeping."""
 
 from __future__ import annotations
 
@@ -30,7 +30,6 @@ class TrackConfirmer:
         self._on_expire = on_expire
         self._consecutive: dict[int, int] = {}
         self._confirmed: set[int] = set()
-        self._announced: set[int] = set()
         self._last_seen_frame: dict[int, int] = {}
 
     def register(self, frame_index: int, track_id: int) -> None:
@@ -52,7 +51,6 @@ class TrackConfirmer:
             self._last_seen_frame.pop(track_id, None)
             self._consecutive.pop(track_id, None)
             self._confirmed.discard(track_id)
-            self._announced.discard(track_id)
 
         for track_id in list(self._consecutive):
             if track_id not in current_ids and track_id not in self._confirmed:
@@ -60,7 +58,8 @@ class TrackConfirmer:
 
         results: list[Track] = []
         for item in raw:
-            if item.track_id not in self._confirmed:
+            is_new = item.track_id not in self._confirmed
+            if is_new:
                 count = self._consecutive.get(item.track_id, 0) + 1
                 self._consecutive[item.track_id] = count
                 if count < self._confirm_frames:
@@ -72,20 +71,12 @@ class TrackConfirmer:
                     bbox=item.bbox,
                     polygon=item.polygon,
                     score=item.score,
-                    is_new=item.track_id not in self._announced,
+                    is_new=is_new,
                 )
             )
         return results
 
-    def acknowledge_new_tracks(self, ids: list[int]) -> None:
-        self._announced.update(
-            int(track_id)
-            for track_id in ids
-            if int(track_id) in self._confirmed
-        )
-
     def reset(self) -> None:
         self._consecutive.clear()
         self._confirmed.clear()
-        self._announced.clear()
         self._last_seen_frame.clear()

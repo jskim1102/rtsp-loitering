@@ -1,6 +1,4 @@
-export type Point = [number, number];
-export type Zone = Point[] | null;
-export type Box = [number, number, number, number];
+import type { Box, Point } from "./tracking";
 
 export const LOITER_SECONDS = 10;
 

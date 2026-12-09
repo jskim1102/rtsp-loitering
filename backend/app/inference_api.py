@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from app.inference import models_dir
 from app.streaming.manager import manager as stream_manager
+from app.tracking.registry import available_trackers
 
 # ─── 추론 제어 (모델 토글, ON/OFF, conf threshold) ───
 
@@ -40,6 +41,8 @@ def get_inference_config() -> dict:
 @inference_router.put("/config", response_model=InferenceConfig)
 def update_inference_config(body: InferenceConfigUpdate) -> dict:
     """추론 ON/OFF · 모델 · conf threshold 변경. 부분 업데이트 지원."""
+    if body.model is not None and body.model not in available_trackers():
+        raise HTTPException(status_code=400, detail="tracker is not available")
     if body.enabled is not None:
         stream_manager.set_inference_enabled(body.enabled)
     if body.model is not None:

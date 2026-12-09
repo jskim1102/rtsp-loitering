@@ -27,7 +27,6 @@ class FakeSession:
         self.reset_count = 0
         self.fail_reset = False
         self.closed = False
-        self.acknowledged: list[int] = []
 
     def update(self, frame: np.ndarray, ts: float) -> list[Track]:
         self.timestamps.append(ts)
@@ -49,13 +48,10 @@ class FakeSession:
     def close(self) -> None:
         self.closed = True
 
-    def acknowledge_new_tracks(self, track_ids: list[int]) -> None:
-        self.acknowledged.extend(track_ids)
-
 
 class FakeAdapter:
-    name = "sam3"
-    capabilities = {"concept_prompt": True}
+    name = "samurai"
+    capabilities = {"concept_prompt": False}
 
     def __init__(self) -> None:
         self.sessions: dict[str, FakeSession] = {}
@@ -142,16 +138,6 @@ def test_router_remove_source_closes_only_that_session_and_recreates_cleanly():
     assert adapter.created[-1] is not removed
 
 
-def test_router_applies_gallery_ack_only_to_the_matching_camera_generation():
-    adapter = FakeAdapter()
-    router = _SessionRouter(adapter, {})
-    router.process(_request("a", 1.0), generation=2)
-
-    assert router.acknowledge_tracks("a", [100], generation=1) is False
-    assert router.acknowledge_tracks("a", [100], generation=2) is True
-    assert adapter.sessions["a"].acknowledged == [100]
-
-
 def test_router_reset_preserves_the_session_resolution_fence():
     router = _SessionRouter(FakeAdapter(), {})
     router.process(_request("a", 1.0, shape=(6, 8, 3)))
@@ -185,10 +171,10 @@ def test_worker_reports_adapter_startup_failure_and_returns(caplog):
 
     results = queue.Queue()
     _tracker_worker_main(
-        "sam3", {}, queue.Queue(), results, queue.Queue(), threading.Event(), fail_to_load
+        "samurai", {}, queue.Queue(), results, queue.Queue(), threading.Event(), fail_to_load
     )
 
-    message = "tracker startup failed (sam3): CUDA out of memory"
+    message = "tracker startup failed (samurai): CUDA out of memory"
     assert results.get_nowait() == _WorkerFailure(message)
     assert message in caplog.text
 
@@ -198,7 +184,7 @@ def test_worker_announces_ready_once_the_adapter_is_built():
     stop = threading.Event()
     stop.set()
     _tracker_worker_main(
-        "sam3", {}, queue.Queue(), results, queue.Queue(), stop, make_fake_adapter
+        "samurai", {}, queue.Queue(), results, queue.Queue(), stop, make_fake_adapter
     )
 
     assert results.get_nowait() == _WorkerReady()
@@ -229,7 +215,7 @@ def test_worker_recovers_from_a_corrupted_input_queue_payload():
             return None
 
     _tracker_worker_main(
-        "sam3",
+        "samurai",
         {},
         CorruptedThenClosedQueue(),
         queue.Queue(),

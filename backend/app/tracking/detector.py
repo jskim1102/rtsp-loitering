@@ -1,4 +1,4 @@
-"""Shared allowlisted YOLO segmentation detector for tracking adapters."""
+"""YOLO segmentation detector for SAMURAI."""
 
 from __future__ import annotations
 
@@ -9,11 +9,11 @@ from pickle import UnpicklingError
 from typing import Any
 from zipfile import is_zipfile
 
+import cv2
 import numpy as np
 
 from app import config as app_config
 from app.inference import models_dir
-from app.tracking.sam3_adapter import _mask_polygon, _to_numpy
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,6 +21,62 @@ class Detection:
     bbox: tuple[int, int, int, int]
     score: float
     polygon: list[tuple[int, int]] | None
+
+
+class PolygonMask:
+    """Rasterized contour cropped to its bounds in frame coordinates."""
+
+    def __init__(self, polygon):
+        self.area = 0
+        if polygon is not None and len(polygon):
+            points = np.asarray(polygon, np.int32)
+            self.x, self.y, w, h = cv2.boundingRect(points)
+            self.pixels = np.zeros((h, w), np.uint8)
+            cv2.fillPoly(self.pixels, [points - np.array([self.x, self.y], np.int32)], 1)
+            self.area = cv2.countNonZero(self.pixels)
+
+    def intersection_area(self, pixels: np.ndarray, origin_x: int = 0, origin_y: int = 0) -> int:
+        if not self.area:
+            return 0
+        x, y = max(self.x, origin_x), max(self.y, origin_y)
+        right = min(self.x + self.pixels.shape[1], origin_x + pixels.shape[1])
+        bottom = min(self.y + self.pixels.shape[0], origin_y + pixels.shape[0])
+        if right <= x or bottom <= y:
+            return 0
+        a = self.pixels[y-self.y:bottom-self.y, x-self.x:right-self.x]
+        b = pixels[y-origin_y:bottom-origin_y, x-origin_x:right-origin_x]
+        return cv2.countNonZero(a & b)
+
+    def iou(self, other):
+        if not other.area:
+            return 0.0
+        intersection = self.intersection_area(other.pixels, other.x, other.y)
+        return intersection / (self.area + other.area - intersection) if intersection else 0.0
+
+
+def _to_numpy(value: Any) -> np.ndarray:
+    if hasattr(value, "detach"):
+        value = value.detach()
+    if hasattr(value, "cpu"):
+        value = value.cpu()
+    if hasattr(value, "numpy"):
+        value = value.numpy()
+    return np.asarray(value)
+
+
+def mask_polygon(mask: Any) -> list[tuple[int, int]] | None:
+    """Binary mask → largest external contour in request-frame coordinates."""
+    array = np.squeeze(_to_numpy(mask))
+    if array.ndim != 2:
+        return None
+    binary = (array > 0).astype(np.uint8)
+    contours, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not contours:
+        return None
+    contour = max(contours, key=cv2.contourArea).reshape(-1, 2)
+    if len(contour) < 3:
+        return None
+    return [(int(x), int(y)) for x, y in contour]
 
 
 def _load_yolo_model(model_path: str) -> Any:
@@ -104,14 +160,12 @@ class YoloSegDetector:
             if mask_values.ndim == 3 and index < len(mask_values):
                 mask = mask_values[index]
                 if mask.shape != frame_bgr.shape[:2]:
-                    import cv2
-
                     mask = cv2.resize(
                         mask.astype(np.uint8),
                         (frame_bgr.shape[1], frame_bgr.shape[0]),
                         interpolation=cv2.INTER_NEAREST,
                     )
-                polygon = _mask_polygon(mask)
+                polygon = mask_polygon(mask)
             detections.append(
                 Detection(
                     bbox=tuple(

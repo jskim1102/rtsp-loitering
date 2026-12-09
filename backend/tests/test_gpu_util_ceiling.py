@@ -17,10 +17,10 @@ def test_tracker_runner_duty_uses_the_single_process_ewma():
     worker = TrackerRunner()
 
     worker._observe_duty(
-        InferenceResult("a", 1.0, infer_ms=50.0, idle_ms=50.0, model="sam3")
+        InferenceResult("a", 1.0, infer_ms=50.0, idle_ms=50.0, model="samurai")
     )
     worker._observe_duty(
-        InferenceResult("b", 1.0, infer_ms=50.0, idle_ms=50.0, model="sam3")
+        InferenceResult("b", 1.0, infer_ms=50.0, idle_ms=50.0, model="samurai")
     )
 
     assert worker.get_pool_duty() == pytest.approx(0.5)
@@ -29,10 +29,10 @@ def test_tracker_runner_duty_uses_the_single_process_ewma():
 def test_tracker_runner_duty_ignores_warmup_and_clears_on_stop():
     worker = TrackerRunner()
     worker._observe_duty(
-        InferenceResult("a", 1.0, infer_ms=20.0, idle_ms=20.0, model="sam3")
+        InferenceResult("a", 1.0, infer_ms=20.0, idle_ms=20.0, model="samurai")
     )
     worker._observe_duty(
-        InferenceResult("b", 1.0, infer_ms=0.0, idle_ms=0.0, model="sam3")
+        InferenceResult("b", 1.0, infer_ms=0.0, idle_ms=0.0, model="samurai")
     )
 
     assert worker.get_pool_duty() == pytest.approx(0.5)
