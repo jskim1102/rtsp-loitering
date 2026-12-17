@@ -3,6 +3,7 @@
 custom `.pt` 업로드는 제거됐다 — `.pt`=pickle=코드실행 신뢰경계라, 인증 없는 업로드 +
 메인 프로세스 로드는 RCE 였다(codex #1). 이제 ultralytics 가 자동 다운로드하는 preset 5종만
 허용(allowlist). 워커·class 메타 조회 모두 이 allowlist 를 통과한 이름만 로드한다.
+예외 하나: 운영자가 `.env` 의 DETECTOR_WEIGHTS 로 지정한 파일 — 업로드가 아니라 서버에 직접 둔 파일이라 코드와 같은 신뢰다.
 """
 
 from __future__ import annotations
@@ -125,7 +126,7 @@ def list_model_classes(name: str) -> list[dict]:
 
 
 def resolve_model_path(name: str) -> str:
-    """공식 preset을 다운로드하고 다시 읽을 경로를 반환한다."""
-    if not is_preset(name):
+    """공식 preset을 다운로드하고 다시 읽을 경로를 반환한다. DETECTOR_WEIGHTS 로 지정한 파일은 그 경로를 반환한다."""
+    if not (is_preset(name) or (name and name == config.DETECTOR_WEIGHTS)):
         raise ValueError(f"허용되지 않은 모델: {name!r} (preset 만 가능)")
     return str(config.YOLO_WEIGHTS_DIR / name)

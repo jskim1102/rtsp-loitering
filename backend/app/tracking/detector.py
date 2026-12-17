@@ -92,7 +92,12 @@ def _load_yolo_model(model_path: str) -> Any:
         ):
             raise
         # 공식 가중치는 ZIP이다. 다운로드가 끊겨 끝부분이 없는 파일만 다시 받는다.
-        if not os.path.isfile(model_path) or is_zipfile(model_path):
+        # 직접 넣은 가중치(DETECTOR_WEIGHTS)는 다시 받을 수 없으므로 지우지 않는다.
+        if (
+            not os.path.isfile(model_path)
+            or is_zipfile(model_path)
+            or not models_dir.is_preset(os.path.basename(model_path))
+        ):
             raise
         app_config.logger.warning("Retrying incomplete preset download: %s", model_path)
         os.unlink(model_path)

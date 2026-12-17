@@ -76,6 +76,7 @@ def test_cors_origin_list_parses_comma_separated_origins(raw, expected):
 def test_empty_or_retired_tracker_default_uses_samurai(monkeypatch):
     assert _reload_config(monkeypatch, TRACKER_DEFAULT="").TRACKER_DEFAULT == "samurai"
     assert _reload_config(monkeypatch, TRACKER_DEFAULT="sam3").TRACKER_DEFAULT == "samurai"
+    assert _reload_config(monkeypatch, TRACKER_DEFAULT="detector").TRACKER_DEFAULT == "detector"
 
 
 def test_loitering_thresholds_from_environment(monkeypatch):

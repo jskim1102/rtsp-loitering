@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import CameraFormModal from "../components/CameraFormModal";
 import CameraGrid from "../components/CameraGrid";
 import SegmentedToggle from "../components/SegmentedToggle";
+import TrackerSwitchBar from "../components/TrackerSwitchBar";
 import {
   GpuUtilTargetUpdater,
   normalizeGpuUtilConfig,
@@ -323,6 +324,8 @@ export function CameraDashboard({
   const online = cams.filter((cam) => cam.online).length;
   return (
     <main className="app">
+      <TrackerSwitchBar />
+
       <header className="page-head">
         <div>
           <h1>RTSP Loitering</h1>

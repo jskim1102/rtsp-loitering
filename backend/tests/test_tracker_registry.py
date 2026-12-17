@@ -24,9 +24,10 @@ def test_track_fields_match_the_public_adapter_contract():
     ]
 
 
-def test_registry_exposes_only_samurai():
-    assert available_trackers() == reserved_trackers() == ["samurai"]
-    assert tracker_capabilities("samurai") == {"concept_prompt": False}
+def test_registry_exposes_the_two_ways():
+    assert available_trackers() == reserved_trackers() == ["samurai", "detector"]
+    assert tracker_capabilities("samurai") == tracker_capabilities("detector") == {"concept_prompt": False}
+    assert create_tracker("detector", detector=object()).name == "detector"
 
 
 def test_registry_builds_samurai_by_default():

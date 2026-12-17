@@ -20,3 +20,26 @@ def test_request_and_resize_use_the_configured_fixed_tracker_size():
 
     assert request.imgsz == TRACKER_INPUT_SIZE == 560
     assert resized.shape == (315, 560, 3)
+
+
+def test_detector_way_sees_a_larger_frame_than_the_tracker_way():
+    submitted = []
+
+    class Worker:
+        model = "samurai"
+
+        def get_status(self):
+            return {"enabled": True, "model": self.model}
+
+        def submit(self, request):
+            submitted.append((request.imgsz, request.frame.shape))
+            return True
+
+    manager = manager_module.StreamManager()
+    manager._worker = Worker()
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    manager._submit_frame("cam", frame, captured_at=1.0)
+    Worker.model = "detector"
+    manager._submit_frame("cam", frame, captured_at=2.0)
+
+    assert submitted == [(560, (315, 560, 3)), (960, (540, 960, 3))]

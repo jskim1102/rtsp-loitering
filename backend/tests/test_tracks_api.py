@@ -36,17 +36,19 @@ def test_reset_restarts_sessions_and_emits_reset(api, monkeypatch):
     ]
 
 
-def test_tracker_get_and_put_expose_only_samurai(api):
+def test_tracker_get_and_put_switch_between_the_two_ways(api):
     client, _ = api
     current = client.get("/api/tracker")
     assert current.json() == {
         "name": "samurai",
-        "available": ["samurai"],
+        "available": ["samurai", "detector"],
         "capabilities": {"concept_prompt": False},
         "ready": True,
     }
     response = client.put("/api/tracker", json={"name": "samurai"})
     assert response.status_code == 200 and response.json() == current.json()
+    assert client.put("/api/tracker", json={"name": "detector"}).json()["name"] == "detector"
+    assert client.get("/api/tracker").json()["name"] == "detector"
 
 
 def test_tracker_put_rejects_unavailable_or_extra_fields(api):

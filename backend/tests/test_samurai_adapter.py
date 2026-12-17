@@ -66,25 +66,30 @@ def test_track_without_a_person_is_dropped_after_the_miss_budget():
     assert [t.track_id for t in session.update(None, 6)] == [1] and backend.removed == []
 
 
-def test_mask_association_newborn_and_ttl():
+def _box(start, end):
+    # Ten pixels tall: the overlap with _box(0, 10) is the shared width over the joined width.
+    return (start, 0, end, 10)
+
+
+def test_box_association_newborn_and_ttl():
     backend, detector = Backend(), Detector()
     session = create_tracker("samurai", backend=backend, detector=detector).create_session(
         "camera", {"confirm_frames": 1, "track_state_ttl_frames": 1}
     )
-    bbox = (0, 0, 20, 10)
-    def polygon(start, end):
-        return [(start, 0), (end, 0), (end, 9), (start, 9)]
-    detector.detections = [Detection(bbox, 0.69, polygon(0, 9)), Detection(bbox, 0.7, polygon(0, 9))]
+    bbox = _box(0, 10)
+    # A box-only YOLO gives no polygon.
+    detector.detections = [Detection(bbox, 0.69, None), Detection(bbox, 0.7, None)]
     assert session.update(None, 0) == []
     assert backend.added == [(0, bbox)]
-    backend.tracks = [RawTrack(0, bbox, polygon(0, 9), 0.9)]
-    # Same declared bbox, mask intersections of exactly 0.1 and 0.5.
-    detector.detections = [Detection(bbox, 1., polygon(0, 0))]
+    backend.tracks = [RawTrack(0, bbox, None, 0.9)]
+    # Box overlaps of exactly 0.1 and 0.5.
+    detector.detections = [Detection(_box(0, 1), 1., None)]
     track, = session.update(None, 1)
     assert track.is_new and session.unmatched_tracks == {0} and len(backend.added) == 1
-    detector.detections = [Detection(bbox, 1., polygon(0, 4)), Detection(bbox, 0.71, polygon(12, 18))]
+    # The neighbour overlaps the claimed track by 0.25: a mask would not have, so it still gets a track.
+    detector.detections = [Detection(_box(0, 5), 1., None), Detection(_box(6, 16), 0.71, None)]
     assert not session.update(None, 2)[0].is_new
-    assert not session.unmatched_tracks and backend.added[-1] == (1, bbox)
+    assert not session.unmatched_tracks and backend.added[-1] == (1, _box(6, 16))
     backend.tracks, detector.detections = [], []
     assert session.update(None, 3) == [] and not backend.removed
     assert session.update(None, 4) == [] and backend.removed == [0, 1]
@@ -93,6 +98,29 @@ def test_mask_association_newborn_and_ttl():
     session.close()
     with pytest.raises(RuntimeError, match="closed"):
         session.update(None, 5)
+
+
+def test_second_box_on_a_tracked_person_starts_no_second_track():
+    backend, detector = Backend(), Detector()
+    session = create_tracker("samurai", backend=backend, detector=detector).create_session("camera", {})
+    backend.tracks = [RawTrack(0, _box(0, 10), None, 0.9)]
+    detector.detections = [Detection(_box(0, 10), 0.9, None), Detection(_box(0, 9), 0.9, None)]
+    session.update(None, 0)
+    assert backend.added == [] and not session.unmatched_tracks
+    # Two tracks on one person: one detection keeps only one of them alive.
+    backend.tracks = [RawTrack(0, _box(0, 10), None, 0.9), RawTrack(1, _box(0, 9), None, 0.9)]
+    detector.detections = [Detection(_box(0, 10), 0.9, None)]
+    session.update(None, 1)
+    assert session.unmatched_tracks == {1}
+
+
+def test_detector_weights_setting_picks_the_model(monkeypatch):
+    names = []
+    monkeypatch.setattr(samurai_adapter, "YoloSegDetector", lambda **kwargs: names.append(kwargs["model_name"]))
+    create_tracker("samurai", backend=Backend())
+    monkeypatch.setattr(samurai_adapter.settings, "DETECTOR_WEIGHTS", "person.pt")
+    create_tracker("samurai", backend=Backend())
+    assert names == ["yolo26x-seg.pt", "person.pt"]
 
 
 @pytest.mark.parametrize("mode", ["0", "1"])

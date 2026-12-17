@@ -90,7 +90,8 @@ def _env_bool(name: str, default: bool) -> tuple[bool, str | None]:
     return default, f"{name}={raw!r} 가 bool 이 아니라 기본값 {default} 로 폴백"
 
 
-TRACKER_DEFAULT = "samurai"
+# 켤 때의 방식: samurai(YOLO가 찾고 SAM2가 따라감) · detector(YOLO만으로 찾고 위치로 같은 사람을 이음). 화면 탭으로 바꾼다.
+TRACKER_DEFAULT = os.getenv("TRACKER_DEFAULT") if os.getenv("TRACKER_DEFAULT") in ("samurai", "detector") else "samurai"
 TRACKER_DEVICE: str = os.getenv("TRACKER_DEVICE") or ""
 TRACK_CONFIRM_FRAMES, _track_confirm_warn = _env_int(
     "TRACK_CONFIRM_FRAMES", 3, minimum=1, maximum=30
@@ -112,6 +113,10 @@ TRACKER_PENDING_SOURCES_MAX, _tracker_pending_warn = _env_int(
 )
 # SAMURAI가 쓰는 YOLO 사람 감지기의 신뢰도 기준.
 DETECTOR_CONF, _detector_conf_warn = _env_float("DETECTOR_CONF", 0.5, minimum=0.0, maximum=1.0)
+# 직접 학습한 사람 감지기 가중치(.pt). YOLO_WEIGHTS_DIR 안의 파일 이름 또는 절대 경로. 비우면 공식 preset.
+DETECTOR_WEIGHTS: str = os.getenv("DETECTOR_WEIGHTS") or ""
+# detector 방식이 보는 프레임의 긴 변(픽셀). SAM2가 없어 TRACKER_INPUT_SIZE보다 크게 본다 — 멀리 있는 작은 사람용.
+DETECTOR_INPUT_SIZE: int = 960
 LOITER_SECONDS, _loiter_seconds_warn = _env_float("LOITER_SECONDS", 10.0, minimum=0.0)
 LOITER_INSIDE_RATIO, _loiter_ratio_warn = _env_float("LOITER_INSIDE_RATIO", 0.95, minimum=0.0, maximum=1.0)
 LOITER_EXIT_GRACE_SEC, _loiter_grace_warn = _env_float("LOITER_EXIT_GRACE_SEC", 2.0, minimum=0.0)

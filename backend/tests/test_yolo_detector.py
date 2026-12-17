@@ -138,6 +138,23 @@ def test_detector_rejects_non_allowlisted_model_before_loading(monkeypatch):
         YoloSegDetector("/tmp/untrusted.pt", "cpu", 0.5, 560)
 
 
+def test_operator_weights_are_loaded_from_the_weights_dir_and_never_deleted(tmp_path, monkeypatch):
+    path = tmp_path / "person.pt"
+    path.write_bytes(b"not a zip")
+    monkeypatch.setattr(detector_module.app_config, "YOLO_WEIGHTS_DIR", tmp_path)
+    monkeypatch.setattr(detector_module.app_config, "DETECTOR_WEIGHTS", "person.pt")
+    load = Mock(side_effect=RuntimeError("load failed"))
+    monkeypatch.setattr("ultralytics.YOLO", load)
+
+    with pytest.raises(RuntimeError, match="load failed"):
+        YoloSegDetector("person.pt", "cpu")
+
+    load.assert_called_once_with(str(path))
+    assert path.read_bytes() == b"not a zip"
+    with pytest.raises(ValueError, match="preset"):
+        YoloSegDetector("other.pt", "cpu")
+
+
 @pytest.mark.parametrize("error", [EOFError(), UnpicklingError("truncated"), RuntimeError("incomplete archive")])
 def test_incomplete_preset_is_downloaded_again_once(tmp_path, monkeypatch, error):
     path = tmp_path / "yolo26n-seg.pt"

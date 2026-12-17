@@ -26,6 +26,7 @@ from app.config import (
     AUTOTUNE_HEADROOM,
     AUTOTUNE_MIN_SAMPLES,
     AUTOTUNE_TARGET_FPS_MAX,
+    DETECTOR_INPUT_SIZE,
     INFERENCE_INTERVAL,
     MAX_INFER_PER_SEC,
     MAX_INFERENCE_INTERVAL,
@@ -691,7 +692,8 @@ class StreamManager:
             return
         # tracker session의 입력 해상도는 수명 동안 고정한다(D3). 과부하 제어는 cadence
         # autotune만 사용한다. WS frame.w/h는 실제 request 치수라 좌표 SEAM이 유지된다.
-        imgsz = INFERENCE_IMGSZ
+        # 방식을 바꾸면 worker가 다시 떠서 session도 새로 생긴다 — 그 session 안에서는 그대로 고정이다.
+        imgsz = DETECTOR_INPUT_SIZE if status.get("model") == "detector" else INFERENCE_IMGSZ
         frame = _resize_for_inference(frame, imgsz=imgsz)
 
         accepted = self._worker.submit(

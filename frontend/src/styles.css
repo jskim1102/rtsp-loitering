@@ -546,3 +546,62 @@ button.zone-handle:hover:not(:disabled) {
   color: rgba(255, 255, 255, 0.8);
   font-size: 11px;
 }
+
+/* 방식 선택 탭 (Tracker · Detector) — rtsp-tracking 의 tracker 탭과 같은 모양. */
+.tracker-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+  margin-bottom: 20px;
+  padding: 3px;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+}
+
+.tracker-switch-item {
+  min-width: 0;
+  height: 34px;
+  padding: 0;
+  color: #6b7280;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.tracker-switch-item:hover:not(:disabled) {
+  background: #f3f4f6;
+}
+
+.tracker-switch-item.on,
+.tracker-switch-item.on:hover:not(:disabled) {
+  color: #fff;
+  background: #111827;
+}
+
+.tracker-switch-item:disabled {
+  color: #d1d5db;
+  cursor: not-allowed;
+  opacity: 1;
+}
+
+.tracker-switch-item.on:disabled {
+  color: #fff;
+  background: #111827;
+}
+
+.tracker-switch-error {
+  margin-top: -12px;
+  margin-bottom: 20px;
+}
+
+.tracker-switch-preparing {
+  margin-top: -12px;
+  margin-bottom: 20px;
+  font-size: 13px;
+  opacity: 0.8;
+}
