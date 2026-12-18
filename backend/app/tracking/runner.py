@@ -559,13 +559,21 @@ class TrackerRunner:
         """Fence queued work and request child-side session teardown."""
         with self._lifecycle_lock:
             with self._lock:
+                if not self.reset_source(source_id):
+                    return False
+                self._zones.pop(source_id, None)
+                return True
+
+    def reset_source(self, source_id: str) -> bool:
+        """Start a fresh session and loitering timer for a camera that keeps its zone."""
+        with self._lifecycle_lock:
+            with self._lock:
                 generation = self._current_generation_locked(source_id) + 1
                 queued = self._queue_generation_locked(source_id, generation)
                 if not queued:
                     return False
                 self._source_generations[source_id] = generation
                 self._source_shapes.pop(source_id, None)
-                self._zones.pop(source_id, None)
                 self._pending.pop(source_id, None)
                 self._ready_results = deque(
                     result

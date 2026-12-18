@@ -247,6 +247,8 @@ class StreamManager:
         self._last_worker_respawn: float = 0.0
         self._tracker_events: dict[str, list[dict[str, object]]] = {}
         self._tracker_events_lock = threading.Lock()
+        # source_id → in-flight replace_source count: frames are held until the old session is reset.
+        self._switching_sources: dict[str, int] = {}
 
         # lifecycle edge는 interval을 직접 쓰지 않고 dispatch autotuner의 즉시 tick만 요청한다.
         self._tune_requested = True
@@ -344,12 +346,19 @@ class StreamManager:
                     # 곧 speed-up하면 setter가 다음 deadline을 앞으로 당긴다.
                     inference_interval=self._max_interval,
                 )
+                cap.on_reconnect = self._on_decoder_reconnected
                 self._captures[source_id] = cap
+            take_ended = getattr(cap, "take_ended_by_itself", None)
+            restarted = callable(take_ended) and take_ended()
             cap.acquire_viewer()   # 증가를 get/create 와 원자적으로 (락 하)
             target = cap
+        if restarted:
+            # The loop died on its own while viewers stayed; don't add the gap to dwell time.
+            self._reset_tracker_session(source_id, "capture_restarted")
         ok = target._ensure_running()
         # orphan(기동 중 remove/replace) 또는 open 실패 → 증가분을 '현재 엔트리'에서 되돌린다.
         rollback_thread = None
+        became_idle = False
         with self._lock:
             current = self._captures.get(source_id)
             orphaned = current is not target
@@ -361,14 +370,19 @@ class StreamManager:
                 # 향후 non-delete remove_capture 호출자(idle-eviction 등)를 추가하면 이 가정 재검토 필요.
                 if current is not None:
                     rollback_thread = current.release_viewer()
+                    became_idle = current.ref_count == 0
             elif not ok:
                 # 현재 엔트리인데 open 실패 → 우리 증가 되돌림 (WS 는 False 에 stop_capture 를 안 부름).
                 rollback_thread = target.release_viewer()
+                became_idle = target.ref_count == 0
         if orphaned or not ok:
             if orphaned:
                 target.force_stop()   # 밀려난 캡처 정리 (untracked 스레드 방지)
             if rollback_thread is not None:
                 rollback_thread.join(timeout=5)
+            if became_idle:
+                # stop_capture 와 같다: 되돌리기로 멈춘 캡처의 옛 체류 시각을 다음 기동에 잇지 않는다.
+                self._reset_tracker_session(source_id, "capture_stopped")
             self._recompute_cadence()
             return False
         self._recompute_cadence()
@@ -390,8 +404,8 @@ class StreamManager:
         if thread is not None:
             thread.join(timeout=5)
         if became_idle:
-            with self._results_lock:
-                self._latest_results.pop(source_id, None)
+            # 캡처가 멈춘 공백 뒤 옛 session·체류 시각을 이어 쓰면 다시 보자마자 배회 알림이 켜진다.
+            self._reset_tracker_session(source_id, "capture_stopped")
         self._recompute_cadence()
 
     def replace_source(self, source_id: str, new_source: SourceType) -> bool:
@@ -409,6 +423,7 @@ class StreamManager:
         NOTE(accept): 옛 스레드가 force_stop 직전에 워커에 제출한 프레임이 dispatch 루프에서 pop 이후
         다시 캐시될 수 있어 새 카메라 WS가 ~1 추론간격 동안 옛 마스크를 볼 수 있다 — transient 수용.
         """
+        self._ensure_tracker_event_state()
         with self._lock:
             old = self._captures.get(source_id)
             if old is not None and old.source == new_source:
@@ -424,13 +439,26 @@ class StreamManager:
                 frame_callback=self._submit_frame,
                 inference_interval=self._max_interval,
             )
+            new.on_reconnect = self._on_decoder_reconnected
             if old is not None:
                 new.adopt_viewers(old.ref_count)   # 뷰어 수 원자 이관 (idle 신설이면 ref-0 유지)
+                # A viewer may start `new` during old.force_stop: hold its frames until the reset.
+                self._switching_sources[source_id] = self._switching_sources.get(source_id, 0) + 1
             self._captures[source_id] = new    # 엔트리 원자 교체/신설 (부재 창 없음)
         if old is not None:
-            old.force_stop()
-            with self._results_lock:
-                self._latest_results.pop(source_id, None)  # 옛 카메라 검출 잔상 제거
+            try:
+                old.force_stop()
+                with self._results_lock:
+                    self._latest_results.pop(source_id, None)  # 옛 카메라 검출 잔상 제거
+                # 축소 뒤 크기가 같으면 해상도 fence 가 못 잡으므로 다른 장면을 옛 session 에 잇지 않게 끊는다.
+                self._reset_tracker_session(source_id, "source_changed")
+            finally:
+                with self._lock:
+                    remaining = self._switching_sources.get(source_id, 1) - 1
+                    if remaining > 0:
+                        self._switching_sources[source_id] = remaining
+                    else:
+                        self._switching_sources.pop(source_id, None)
         new._ensure_running()                  # ref>0 이면 1회 open, ref-0(idle 신설)이면 미기동
         # 기동 중 remove/재replace 로 엔트리가 바뀌었으면 방금 만든 new 는 orphan → 정리.
         orphan = None
@@ -483,6 +511,8 @@ class StreamManager:
             self._tracker_events_lock = threading.Lock()
         if not hasattr(self, "_tracker_events"):
             self._tracker_events = {}
+        if not hasattr(self, "_switching_sources"):
+            self._switching_sources = {}
 
     def _recompute_cadence(self) -> None:
         """lifecycle edge에서 autotuner의 다음 tick을 즉시 요청한다.
@@ -685,6 +715,10 @@ class StreamManager:
 
         prompt와 확인 임계값은 tracker 환경설정이 소유하며 요청별 override는 없다.
         """
+        self._ensure_tracker_event_state()
+        with self._lock:
+            if self._switching_sources.get(source_id):
+                return  # replace_source has not reset the old URL's session yet
         status = self._worker.get_status()
         if not status.get("enabled", True):
             return
@@ -757,6 +791,21 @@ class StreamManager:
         self._emit_tracker_reset("worker_respawn")
         self._worker.start()
 
+    def _reset_tracker_session(self, source_id: str, reason: str) -> None:
+        """카메라 하나의 tracker session 과 배회 타이머를 새로 시작한다 (구역은 유지)."""
+        worker = getattr(self, "_worker", None)
+        reset_tracker_source = getattr(worker, "reset_source", None)
+        if callable(reset_tracker_source) and not reset_tracker_source(source_id):
+            logger.error(
+                "Tracker session reset enqueue failed: camera=%s reason=%s",
+                source_id,
+                reason,
+            )
+        self._emit_tracker_reset(reason, camera_ids=[source_id])
+
+    def _on_decoder_reconnected(self, source_id: str) -> None:
+        self._reset_tracker_session(source_id, "decoder_reconnected")
+
     def _emit_tracker_reset(
         self,
         reason: str,
@@ -769,6 +818,11 @@ class StreamManager:
             "tracker_switch",
             "resolution_changed",
             "manual_reset",
+            "capture_stopped",
+            "source_changed",
+            "inference_resumed",
+            "decoder_reconnected",
+            "capture_restarted",
         }:
             raise ValueError(f"invalid tracker_reset reason: {reason}")
         if camera_ids is None:
@@ -922,6 +976,12 @@ class StreamManager:
         logger.info("GPU utilization target=%.0f%%", clamped * 100.0)
 
     def set_inference_enabled(self, enabled: bool) -> None:
+        if enabled and not self._worker.get_status().get("enabled", True):
+            # OFF 공백을 옛 session 메모리·체류 시각으로 잇지 않게 제출 재개 전에 새로 시작한다.
+            with self._lock:
+                camera_ids = list(self._captures)
+            for camera_id in camera_ids:
+                self._reset_tracker_session(camera_id, "inference_resumed")
         self._worker.set_enabled(enabled)
         if not enabled:
             # OFF 시 캐시 비워서 raw 프레임으로 회귀
@@ -960,6 +1020,11 @@ class StreamManager:
 
     def set_source_inference_enabled(self, source_id: str, enabled: bool) -> None:
         """source_id의 추론 ON/OFF. OFF 시 기존 결과 캐시를 비워 마스크를 즉시 지운다."""
+        with self._per_source_lock:
+            resumed = enabled and not self._per_source_enabled.get(source_id, True)
+        if resumed:
+            # OFF 공백을 옛 session 메모리·체류 시각으로 잇지 않게 제출 재개 전에 새로 시작한다.
+            self._reset_tracker_session(source_id, "inference_resumed")
         with self._per_source_lock:
             self._per_source_enabled[source_id] = enabled
         if not enabled:

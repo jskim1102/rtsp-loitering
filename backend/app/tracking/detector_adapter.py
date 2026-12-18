@@ -11,12 +11,27 @@ from app.tracking.detector import YoloSegDetector, _auto_device
 
 # A detection continues the ID of the nearest person within one body height.
 _REACH = 1.0
+# A box this much inside another box is the same person boxed twice (e.g. upper body and whole body).
+_SAME_PERSON = 0.8
 
 
 def _gap(a, b) -> float:
     """Distance between two box centers, in heights of the taller box."""
     height = max(a[3] - a[1], b[3] - b[1], 1)
     return hypot(a[0] + a[2] - b[0] - b[2], a[1] + a[3] - b[1] - b[3]) / 2 / height
+
+
+def _area(box) -> int:
+    return (box[2] - box[0]) * (box[3] - box[1])
+
+
+def _containment(a, b) -> float:
+    """Overlap of two boxes as a share of the smaller box."""
+    width = min(a[2], b[2]) - max(a[0], b[0])
+    height = min(a[3], b[3]) - max(a[1], b[1])
+    if width <= 0 or height <= 0:
+        return 0.0
+    return width * height / min((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1]))
 
 
 class DetectorAdapter:
@@ -51,19 +66,35 @@ class _DetectorSession:
             raise RuntimeError("tracker session is closed")
         self.frame_index += 1
         detections = self.adapter.detector.detect(frame)
-        # Nearest pair first, and one detection per person: a neighbour never takes over an ID.
+        # A person boxed twice must not get two IDs: the outer (larger, then higher-score) box stays, before any ID is linked.
+        kept: list[int] = []
+        for index in sorted(range(len(detections)), key=lambda i: (-_area(detections[i].bbox), -detections[i].score)):
+            if all(_containment(detections[index].bbox, detections[other].bbox) < _SAME_PERSON for other in kept):
+                kept.append(index)
+        # Nearest pair first, and one detection per person: a neighbour never takes over an ID. Kept boxes link first.
         pairs = sorted(
-            (gap, index, track_id)
+            (index not in kept, gap, index, track_id)
             for index, detection in enumerate(detections)
             for track_id, (bbox, _) in self.people.items()
             if (gap := _gap(detection.bbox, bbox)) <= _REACH
         )
         linked: dict[int, int] = {}
-        for _, index, track_id in pairs:
+        for _, _, index, track_id in pairs:
             if index not in linked and track_id not in linked.values():
                 linked[index] = track_id
+        for index, track_id in linked.items():
+            if index not in kept:
+                outer = next(k for k in kept if _containment(detections[index].bbox, detections[k].bbox) >= _SAME_PERSON)
+                # A younger second ID of the outer box's person goes now (its last box would take the person back when the
+                # outer box is missed); any other ID, e.g. a far person hidden behind a passer-by, just ages out unrefreshed.
+                # That ID's last box must touch the outer box: a neighbour YOLO missed this frame is merely in reach.
+                if outer in linked and linked[outer] < track_id and (
+                    _containment(self.people[track_id][0], detections[outer].bbox) > 0
+                ):
+                    del self.people[track_id]
         seen = []
-        for index, detection in enumerate(detections):
+        for index in sorted(kept):
+            detection = detections[index]
             track_id = linked.get(index)
             if track_id is None:
                 track_id = self.next_id
