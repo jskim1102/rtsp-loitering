@@ -72,14 +72,26 @@ def test_05_short_loss_continues_and_long_loss_restarts(detector):
     assert detector.update(18, [A])["started_at"] == 18
 
 
-def test_06_last_departure_ends_event_after_grace(detector):
+def test_06_losing_the_last_person_ends_event_after_grace(detector):
     detector.update(0, [A])
     assert detector.update(10, [A])["active"]
-    assert detector.update(11, [OUTSIDE_A])["active"]
+    assert detector.update(11, [])["active"]
     assert detector.update(12.9, [])["active"]
     assert detector.update(13, []) == {
         "active": False, "started_at": None, "track_id": None, "dwell": {},
     }
+
+
+def test_06_someone_seen_outside_the_zone_has_left(detector):
+    # user recording 2026-12-23: the alarm came on seconds after the person had walked out
+    empty = {"active": False, "started_at": None, "track_id": None, "dwell": {}}
+    detector.update(0, [A])
+    assert detector.update(9, [OUTSIDE_A]) == empty
+    assert detector.update(10, [OUTSIDE_A]) == empty
+    assert detector.update(11, [A])["dwell"] == {1: 0}  # coming back starts over
+    assert detector.update(20.5, [person(1, (45, 20, 65, 40))])["dwell"] == {1: 9.5}  # partly inside has not left
+    assert detector.update(21, [A])["active"]
+    assert detector.update(21.1, [OUTSIDE_A]) == empty
 
 
 def test_07_new_arrivals_preserve_active_event(detector):

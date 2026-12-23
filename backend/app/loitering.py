@@ -70,13 +70,16 @@ class LoiteringDetector:
         self.last_capture = captured_at
         coverage = {track.track_id: self._coverage(track) for track in tracks}
         for track_id, stay in list(self.stays.items()):
-            overlaps = coverage.get(track_id, 0) > 0
-            if not overlaps and stay.missing_since is None:
+            seen = track_id in coverage
+            if seen and coverage[track_id] == 0:
+                del self.stays[track_id]  # in view outside the zone: they left, only a lost person gets the grace
+                continue
+            if not seen and stay.missing_since is None:
                 stay.missing_since = captured_at
             if stay.missing_since is not None:
                 if captured_at - stay.missing_since >= config.LOITER_EXIT_GRACE_SEC:
                     del self.stays[track_id]
-                elif overlaps:
+                elif seen:
                     stay.missing_since = None
 
         # Finish the previous event before admitting arrivals on this same frame.
