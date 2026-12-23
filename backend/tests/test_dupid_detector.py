@@ -296,3 +296,41 @@ def test_an_unseen_id_is_forgotten_after_the_keep_time_even_while_others_are_see
         assert _ids(session.update(None, step / 10)) == [1]
     detector.detections = [_box(0, 0, 40, 100), _box(300, 0, 340, 100)]
     assert _ids(session.update(None, 1.1)) == [1, 2]
+
+
+# --- a passer-by in front of a seated person (user recording 2026-12-23: the two swapped IDs) ---
+
+SEATED = (730, 340, 833, 545)
+WALKER = [  # real boxes at 13 frames/s; the seated person is missed on frames 5 to 20, while the walker covers them
+    (593, 330, 702, 661), (610, 328, 708, 646), (615, 327, 718, 645), (622, 329, 720, 621), (624, 328, 731, 622),
+    (626, 328, 741, 623), (633, 328, 748, 624), (642, 327, 761, 616), (666, 323, 800, 614), (695, 320, 812, 570),
+    (706, 315, 832, 564), (704, 313, 830, 563), (701, 314, 839, 564), (704, 315, 860, 568), (714, 314, 873, 574),
+    (722, 312, 880, 578), (740, 307, 882, 580), (756, 307, 881, 584), (768, 304, 881, 584), (792, 304, 885, 584),
+    (798, 303, 888, 583), (801, 303, 900, 584), (806, 306, 917, 584), (806, 306, 924, 586), (812, 306, 932, 586),
+    (828, 306, 950, 579), (840, 304, 958, 580), (865, 304, 976, 576), (884, 305, 977, 563),
+]
+
+
+@pytest.mark.parametrize("walker_first", [True, False])  # which of the two has the older ID
+def test_a_passer_by_and_the_seated_person_they_cover_both_keep_their_ids(walker_first):
+    detector, session = _session(keep_seconds=5.0)
+    walker_id, seated_id = (0, 1) if walker_first else (1, 0)
+    for step, box in enumerate(WALKER):
+        people = [_box(*box)] + ([] if 5 <= step <= 20 else [_box(*SEATED)])
+        detector.detections = people if walker_first else people[::-1]
+        ids = {track.bbox: track.track_id for track in session.update(None, step / 13)}
+        assert ids.pop(box) == walker_id, f"frame {step}"
+        assert set(ids.values()) <= {seated_id}, f"frame {step}"
+    assert ids == {SEATED: seated_id}
+
+
+@pytest.mark.parametrize("missed", [("seated", "stander"), ("stander", "seated")])
+def test_someone_standing_in_front_does_not_swap_when_each_is_missed_in_turn(missed):
+    # Putting whoever was seen on the previous frame first, whatever the fit, swapped these two for good.
+    detector, session = _session(keep_seconds=5.0)
+    boxes = {"seated": (585, 340, 695, 560), "stander": (505, 240, 655, 640)}
+    for step in range(20):
+        gone = {8: missed[0], 9: missed[1]}.get(step)
+        detector.detections = [_box(*box) for name, box in boxes.items() if name != gone]
+        ids = {track.bbox: track.track_id for track in session.update(None, step / 13)}
+        assert ids == {box: i for i, (name, box) in enumerate(boxes.items()) if name != gone}, f"frame {step}"
